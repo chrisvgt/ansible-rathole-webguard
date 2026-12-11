@@ -360,6 +360,12 @@ done
 # Before the key change: that key is only passed with -e, these runs use the
 # stored one.
 echo "== CrowdSec version change"
+# Arch Linux: the role keeps an existing config.yaml, and 1.8.1 cannot read the
+# pprof block that 1.8.3 added. Delete the file as the README describes for a
+# downgrade, so the older archive installs the configuration of that version.
+if [[ $server_os == arch ]]; then
+  on "$server" 'rm -f /etc/crowdsec/config.yaml'
+fi
 playbook -e crowdsec_version=1.8.1 -e crowdsec_firewall_bouncer_version=0.0.34 --tags crowdsec >"$logs/older.log" 2>&1 || {
   tail -30 "$logs/older.log"
   fail=1
