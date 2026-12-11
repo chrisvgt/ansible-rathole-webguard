@@ -37,7 +37,7 @@ caddy_plugin_crowdsec_version: "v0.15.1"
 # renovate: datasource=go depName=github.com/caddy-dns/cloudflare
 caddy_plugin_cloudflare_version: "v0.2.4"
 # renovate: datasource=go depName=github.com/corazawaf/coraza-caddy/v2
-caddy_plugin_coraza_version: "v2.6.2"
+caddy_plugin_coraza_version: "v2.7.0"
 # caddy-ratelimit has a single old tag (v0.1.0); this is the pseudo-version of
 # the current main commit. Renovate's go datasource tracks it.
 # renovate: datasource=go depName=github.com/mholt/caddy-ratelimit
