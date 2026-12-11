@@ -50,7 +50,10 @@
           - "'--env-file /etc/crowdsec-web-ui/env' in test_unit"
           - "'-v /var/lib/crowdsec-web-ui:/app/data' in test_unit"
           - "'-v /etc/crowdsec-web-ui/loopback.cjs:/opt/loopback.cjs:ro' in test_unit"
-          - "'ghcr.io/theduffman85/crowdsec-web-ui:2026.11.10@sha256:' in test_unit"
+          # Version and digest come from the role default (Renovate updates them)
+          - crowdsec_web_ui_image in test_unit
+          - >-
+            crowdsec_web_ui_image is match('^ghcr\.io/theduffman85/crowdsec-web-ui:[0-9]+(\.[0-9]+)+@sha256:[0-9a-f]{64}$')
           - "'After=network-online.target crowdsec.service' in test_unit"
           - "'Restart=on-failure' in test_unit"
           - "'ExecStop=/usr/bin/podman stop --time 20 crowdsec-web-ui' in test_unit"
