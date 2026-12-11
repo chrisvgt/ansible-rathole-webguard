@@ -177,6 +177,8 @@ https() { on "$client" "curl -sk --max-time 5 --resolve web.test:443:$server_ip 
 diagnose() {
   echo "--- diagnostics"
   echo "HTTP status: $(https -o /dev/null -w '%{http_code}' || true)"
+  echo "Caddy on the server:"
+  on "$server" 'systemctl is-active caddy; journalctl -u caddy --no-pager -n 30' || true
   echo "server, Rathole port on 127.0.0.1:18080:"
   on "$server" 'curl -s --max-time 3 http://127.0.0.1:18080/' || true
   echo "client, app on 127.0.0.1:8080:"
@@ -465,7 +467,12 @@ check "turning the GeoIP allowlist off removes the timer" "! on $server 'systemc
 check "turning the GeoIP allowlist off removes the unit and the script" "on $server '! test -e /etc/systemd/system/webguard-caddy-geoip-update.timer && ! test -e /usr/local/sbin/webguard-caddy-geoip-update'"
 check "turning the GeoIP allowlist off removes the database" "on $server '! test -e /var/lib/caddy/geoip'"
 check "turning the GeoIP allowlist off rebuilds Caddy without the matcher" "! on $server 'caddy list-modules' | grep -q maxmind"
-check "the site still answers without the GeoIP allowlist" "site_up"
+check "Caddy runs after the GeoIP removal" "on $server 'systemctl is-active caddy'"
+if ! site_up; then
+  echo "FAIL the site still answers without the GeoIP allowlist"
+  fail=1
+  diagnose
+fi
 
 echo "== CrowdSec Web UI image of an earlier version"
 # A tiny image under the same repository (no download) stands for the old version
