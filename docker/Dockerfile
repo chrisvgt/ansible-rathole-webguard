@@ -3,7 +3,7 @@
 # Base images are pinned by digest; Renovate updates tag and digest.
 ARG PYTHON_IMAGE=python:3.15-slim-trixie@sha256:41ffdbb4535cfbbf0217721cee1e491b961b3e72f2bd53b5504317a11f3ad381
 
-FROM docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25 AS docker-cli
+FROM docker:29.10.1-cli@sha256:960ff7847fdf81be967b26b92fb38d89a2c887452d9c4e235e82b39737183967 AS docker-cli
 
 FROM ${PYTHON_IMAGE}
 
