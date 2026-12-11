@@ -13,6 +13,7 @@
       cloudflare: github.com/caddy-dns/cloudflare
       crowdsec: github.com/hslatman/caddy-crowdsec-bouncer
       coraza: github.com/corazawaf/coraza-caddy/v2
+      maxmind_geolocation: github.com/porech/caddy-maxmind-geolocation
       ratelimit: github.com/mholt/caddy-ratelimit
   tasks:
     - name: Load Caddy role defaults
