@@ -3,7 +3,8 @@
 # Ports to open, derived from sshd, the Rathole server config and the defaults
 
 # firewall_ssh_ports and firewall_rathole_ports are kept apart from the
-# combined list: only they get the connection rate limit
+# combined list: only the SSH ports get the connection rate limit (the
+# firewall template builds its meters from firewall_ssh_ports)
 - name: Determine ports to open
   ansible.builtin.set_fact:
     firewall_ssh_ports: "{{ firewall_ssh_found | map('int') | unique | sort }}"

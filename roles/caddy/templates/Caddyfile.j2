@@ -10,9 +10,6 @@
     {% if enable_crowdsec | bool %}
     order crowdsec first
     {% endif %}
-    {% if enable_rate_limit | default(true) | bool %}
-    order rate_limit before basicauth
-    {% endif %}
     {#
     Order directive needed if ANY site has WAF enabled (global or per-site via coraza_mode).
     caddy_coraza_needed is computed in tasks/sites.yml (same fact decides the plugin build).
@@ -24,8 +21,15 @@
     {# appsec is only ordered with CrowdSec; Caddy rejects an unknown target #}
     order coraza_waf before {{ 'appsec' if enable_crowdsec | bool else 'reverse_proxy' }}
     {% endif %}
-    {% if enable_rate_limit | default(true) | bool and caddy_coraza_needed | bool %}
-    order rate_limit before coraza_waf
+
+    {#
+    rate_limit runs before the WAF, so WAF-blocked requests count against their
+    source too. It goes before the WAF when one is built, else before basicauth
+    (early in the chain). One line: a second `order` for the same directive
+    would move it again.
+    #}
+    {% if enable_rate_limit | default(true) | bool %}
+    order rate_limit before {{ 'coraza_waf' if caddy_coraza_needed | bool else 'basicauth' }}
     {% endif %}
 
     # Admin API on a socket only the caddy user can reach (default: TCP
@@ -406,6 +410,9 @@ handle {
 Response headers of one site. HSTS keeps browsers on HTTPS after the first
 visit (without includeSubDomains, so other subdomains are not affected).
 X-XSS-Protection is left out: browsers dropped it and it can cause harm.
+Deleting a header (the -Server below) makes Caddy defer the whole block to write
+time, so these values replace the ones an app sends instead of ending up next to
+them.
 #}
 {% macro site_headers(site) %}
 # Security headers
@@ -418,12 +425,14 @@ header {
     -Server
 }
 
-# Caching headers for static media/metadata to reduce requests
+# Caching hint for static media/metadata to reduce requests. The `?` prefix sets
+# a default when the response is written: an app that sends its own Cache-Control
+# (e.g. no-store) keeps it, and only responses without one get the hint. ETags of
+# the app pass through unchanged.
 # Use site.cache_paths to customize per site (Jellyfin defaults if not set)
 {% set cache_paths = site.cache_paths | default('/Items/* /Images/* /web/* *.js *.css *.jpg *.png *.gif') %}
 @static_assets path {{ cache_paths }}
-header @static_assets Cache-Control "public, max-age=86400"
-header @static_assets ETag {http.response.header.ETag}
+header @static_assets ?Cache-Control "public, max-age=86400"
 {%- endmacro %}
 {#
 GeoIP country allowlist (enable_geoip). A request is rejected when its country
