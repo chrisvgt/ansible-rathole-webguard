@@ -13,6 +13,7 @@
     enable_crowdsec_web_ui: "{{ enable_crowdsec_web_ui | default(false) | bool }}"
     enable_coraza_waf: "{{ enable_coraza_waf | default(false) | bool }}"
     enable_firewall: "{{ enable_firewall | default(false) | bool }}"
+    enable_geoip: "{{ enable_geoip | default(false) | bool }}"
     enable_auto_reboot: "{{ enable_auto_reboot | default(true) | bool }}"
     enable_system_tuning: "{{ enable_system_tuning | default(true) | bool }}"
     coraza_mode_default: "{{ coraza_mode_default | default('recommended') }}"

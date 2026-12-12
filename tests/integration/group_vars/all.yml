@@ -9,6 +9,12 @@ enable_crowdsec_import: true
 enable_crowdsec_web_ui: true # Podman container, reached through a reverse tunnel
 enable_coraza_waf: true
 enable_firewall: true
+enable_geoip: true
+caddy_geoip_allowed_countries: [DE]
+# The test clients are private (and therefore always allowed). The header lets
+# one check request appear as an address from outside the allowlist.
+caddy_trusted_proxies: [172.16.0.0/12, 10.0.0.0/8, 192.168.0.0/16]
+caddy_client_ip_headers: [X-Forwarded-For]
 enable_auto_reboot: false # Containers cannot reboot
 coraza_mode_default: recommended
 caddy_local_certs: true # No public DNS: certificates from Caddy's own CA

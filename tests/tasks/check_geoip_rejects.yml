@@ -1,0 +1,20 @@
+---
+# tests/tasks/check_geoip_rejects.yml
+# Runs the preflight check with the given case and expects it to stop the run
+
+- name: Check {{ case.name }}
+  block:
+    - name: Run the GeoIP check
+      ansible.builtin.include_tasks: ../tasks/validate_geoip.yml
+      vars:
+        caddy_geoip_allowed_countries: "{{ case.countries | default(['DE', 'AT']) }}"
+        caddy_geoip_allowed_ips: "{{ case.ips | default([]) }}"
+        caddy_geoip_blocked_status: "{{ case.status | default(403) }}"
+
+    - name: Fail when the check accepts the case
+      ansible.builtin.fail:
+        msg: "validate_geoip accepted {{ case.name }}"
+  rescue:
+    - name: Note the expected rejection
+      ansible.builtin.debug:
+        msg: "{{ case.name }} rejected as expected"

@@ -1,0 +1,38 @@
+---
+# tests/test_geoip_validate.yml
+# enable_geoip without a usable allowlist fails before anything changes
+
+- name: Check the GeoIP preflight
+  hosts: srv
+  gather_facts: false
+  vars:
+    caddy_geoip_allowed_countries: [DE, AT]
+    caddy_geoip_allowed_ips: []
+    caddy_geoip_blocked_status: 403
+  tasks:
+    - name: Accept a valid allowlist
+      ansible.builtin.include_tasks: ../tasks/validate_geoip.yml
+
+    - name: Accept unknown countries and listed addresses
+      ansible.builtin.include_tasks: ../tasks/validate_geoip.yml
+      vars:
+        caddy_geoip_allowed_countries: [DE, UNK]
+        caddy_geoip_allowed_ips: [198.51.100.10, 2001:db8::/32]
+
+    # The check must stop the run; the rejection is the expected result here
+    - name: Reject an unusable allowlist
+      ansible.builtin.include_tasks: tasks/check_geoip_rejects.yml
+      loop:
+        - name: a lower-case country code
+          countries: [de]
+        - name: an empty allowlist
+          countries: []
+        - name: a non-string country code
+          countries: [DE, 42]
+        - name: a status below 400
+          status: 399
+        - name: a status above 599
+          status: 600
+      loop_control:
+        loop_var: case
+        label: "{{ case.name }}"

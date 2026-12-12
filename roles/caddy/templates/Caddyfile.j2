@@ -426,12 +426,36 @@ header @static_assets Cache-Control "public, max-age=86400"
 header @static_assets ETag {http.response.header.ETag}
 {%- endmacro %}
 {#
+GeoIP country allowlist (enable_geoip). A request is rejected when its country
+is not in caddy_geoip_allowed_countries and its address is neither private
+(caddy_geoip_allow_private) nor listed in caddy_geoip_allowed_ips. An address
+the database does not know counts as a country that is not allowed
+(fail-closed). Caddy answers ACME challenges before the site routes, so
+certificate issuance keeps working.
+#}
+{% macro geoip_guard() %}
+@geoip_blocked {
+    not maxmind_geolocation {
+        db_path {{ caddy_geoip_db_path }}
+        allow_countries {{ caddy_geoip_allowed_countries | join(' ') }}
+    }
+    {% set allowed_clients = (['private_ranges'] if caddy_geoip_allow_private | default(true) | bool else []) + caddy_geoip_allowed_ips %}
+    {% if allowed_clients | length > 0 %}
+    not client_ip {{ allowed_clients | join(' ') }}
+    {% endif %}
+}
+respond @geoip_blocked {{ caddy_geoip_blocked_status | default(403) }}
+{%- endmacro %}
+{#
 One site block for traditional mode, also used in wildcard mode for domains
 that the wildcard certificate does not cover.
 #}
 {% macro traditional_site(site) %}
 {{ site.domain }} {
     route {
+{% if enable_geoip | default(false) | bool %}
+        {{ geoip_guard() | indent(8) }}
+{% endif %}
         {{ site_handlers(site, site.local_port, site.name | default(site.domain | replace('.', '_')), 'websocket') | indent(8) }}
     }
     {{ site_headers(site) | indent(4) }}
@@ -469,6 +493,9 @@ that the wildcard certificate does not cover.
     }
 
     route {
+{% if enable_geoip | default(false) | bool %}
+        {{ geoip_guard() | indent(8) }}
+{% endif %}
         # === PER-SUBDOMAIN HANDLES ===
         {% for site in sites %}
         {# Unique per base domain: rate_limit zones and audit logs are global, site names are not #}

@@ -1,0 +1,24 @@
+---
+# tasks/validate_geoip.yml
+# enable_geoip with an empty allowlist would reject every request from the
+# internet (fail-closed), which is never what turning the feature on means.
+# Imported by tasks/preflight.yml, before anything is changed.
+
+- name: Validate the GeoIP allowlist
+  ansible.builtin.assert:
+    that:
+      - caddy_geoip_allowed_countries is sequence
+      - caddy_geoip_allowed_countries is not string
+      - caddy_geoip_allowed_countries | length > 0
+      - caddy_geoip_allowed_countries | reject('string') | list | length == 0
+      - caddy_geoip_allowed_countries | reject('match', '^([A-Z]{2}|UNK)$') | list | length == 0
+      - caddy_geoip_allowed_ips is sequence
+      - caddy_geoip_allowed_ips is not string
+      - caddy_geoip_allowed_ips | reject('string') | list | length == 0
+      - caddy_geoip_blocked_status | int >= 400
+      - caddy_geoip_blocked_status | int < 600
+    fail_msg: >-
+      enable_geoip requires caddy_geoip_allowed_countries with ISO 3166-1 alpha-2 codes in
+      upper case (e.g. [DE, AT, CH], UNK for unknown countries) and a
+      caddy_geoip_blocked_status between 400 and 599.
+    quiet: true

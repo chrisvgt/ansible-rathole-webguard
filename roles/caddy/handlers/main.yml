@@ -17,3 +17,15 @@
   ansible.builtin.systemd:
     name: caddy
     state: reloaded
+
+# A running timer keeps its old schedule until it is restarted
+- name: Restart GeoIP update timer
+  ansible.builtin.systemd:
+    name: webguard-caddy-geoip-update.timer
+    state: restarted
+    daemon_reload: true
+
+# Dropped unit files stay known to systemd until the next reload
+- name: Reload systemd (GeoIP)
+  ansible.builtin.systemd:
+    daemon_reload: true

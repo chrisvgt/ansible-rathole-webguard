@@ -7,7 +7,7 @@ Ansible playbook that publishes services from a home network through a small VPS
 - **Rathole** tunnels the services from your LAN (client) to the VPS (server).
 - **Caddy** on the VPS terminates TLS, sets security headers (HSTS, no-sniff, frame and referrer policy) and reverse-proxies to the tunnel.
 - **CrowdSec** (optional, on by default) blocks bad IPs and inspects requests (AppSec).
-- **Coraza WAF**, **Cloudflare DNS-01**, wildcard certificates, blocklist import and the **CrowdSec Web UI** are opt-in.
+- **Coraza WAF**, **Cloudflare DNS-01**, wildcard certificates, blocklist import, the **CrowdSec Web UI** and a **GeoIP country allowlist** are opt-in.
 
 Supported: Debian 12 and 13 and Ubuntu 22.04 and 24.04 LTS on x86_64, arm64 and armv7, and Arch Linux on x86_64. Server and client may run different systems. The playbook stops on other OS families. See [Arch Linux](#arch-linux) for what differs there.
 
@@ -153,6 +153,7 @@ The Cloudflare token only needs to be set as `cloudflare_api_token`. Ansible wri
 | ------------------------ | ------------- | ------------------------------------------------------------------------------------------------- |
 | `enable_crowdsec`        | `true`        | CrowdSec engine, firewall bouncer, AppSec and the Caddy bouncer plugin                            |
 | `enable_firewall`        | `false`       | nftables firewall on the server, see [Firewall](#firewall)                                        |
+| `enable_geoip`           | `false`       | Country allowlist for the Caddy sites, see [GeoIP country allowlist](#geoip-country-allowlist)    |
 | `enable_rate_limit`      | `true`        | Per-site rate limit (see [Services](#services)) and the ratelimit plugin                          |
 | `enable_cloudflare`      | `false`       | Cloudflare DNS-01 challenge for all certificates (plugin + `cloudflare_api_token`)                |
 | `enable_wildcard`        | `false`       | One wildcard certificate per base domain, see [Services](#services). Requires `enable_cloudflare` |
@@ -261,7 +262,7 @@ Moving the VPS to another system: install the new system, keep the inventory ent
 
 ## What happens on every run
 
-1. **Preflight checks** (before anything changes): Debian, Ubuntu or Arch Linux (x86_64), `rathole_role` is `server` or `client`, `enable_wildcard` has `enable_cloudflare`, `cloudflare_api_token` is set when Cloudflare is enabled, `enable_crowdsec_import` has `enable_crowdsec`, a server in traditional mode has at least one site, `tunnel_id` and `tunnel_services` are set, the tuple has one server and at most one client, service names are unique, `mode` is `forward` or `reverse` and reverse services have no `domain`, each `bind_addr` and `type` is used once per side (`0.0.0.0:<port>` counts for every address on that port), `enable_crowdsec_web_ui` has `enable_crowdsec`, an x86_64 or arm64 server, free ports and a valid client address (and no service named `crowdsec-web-ui`), both Noise keys are set together, and the server's `/etc/resolv.conf` lists a nameserver (Caddy reads only that file). The roles also check that the CPU architecture is supported and that the import password is set.
+1. **Preflight checks** (before anything changes): Debian, Ubuntu or Arch Linux (x86_64), `rathole_role` is `server` or `client`, `enable_wildcard` has `enable_cloudflare`, `cloudflare_api_token` is set when Cloudflare is enabled, `enable_crowdsec_import` has `enable_crowdsec`, `enable_geoip` has a non-empty list of upper-case country codes, a server in traditional mode has at least one site, `tunnel_id` and `tunnel_services` are set, the tuple has one server and at most one client, service names are unique, `mode` is `forward` or `reverse` and reverse services have no `domain`, each `bind_addr` and `type` is used once per side (`0.0.0.0:<port>` counts for every address on that port), `enable_crowdsec_web_ui` has `enable_crowdsec`, an x86_64 or arm64 server, free ports and a valid client address (and no service named `crowdsec-web-ui`), both Noise keys are set together, and the server's `/etc/resolv.conf` lists a nameserver (Caddy reads only that file). The roles also check that the CPU architecture is supported and that the import password is set.
 2. **System upgrade**: `apt upgrade` (mode `apt_upgrade_mode`) and `autoremove`; on Arch Linux `pacman -Syu`, and with a new kernel a reboot right away (if `enable_auto_reboot` is true), because Arch Linux removes the modules of the running kernel that the firewall needs.
 3. **Roles**: `system`, then on the server `caddy` (with `go_lang` and `xcaddy`), `crowdsec`, `crowdsec_import`, `crowdsec_web_ui` (also to remove it again), `rathole` on both hosts, and `firewall` on the server if enabled.
 4. **Reboot** if an upgrade requires it (`/var/run/reboot-required`; on Arch Linux a new kernel) and `enable_auto_reboot` is true.
@@ -278,6 +279,7 @@ Caddy is built on the server with xcaddy, because the plugins are not in the sto
 | caddy-ratelimit                         | `enable_rate_limit`                                                   |
 | Cloudflare DNS                          | `enable_cloudflare`                                                   |
 | Coraza WAF                              | `enable_coraza_waf` or any site with a `coraza_mode` other than `off` |
+| MaxMind geolocation                     | `enable_geoip`                                                        |
 | anything in `caddy_plugins`             | always (default: empty list)                                          |
 
 Plugin versions are pinned (`caddy_plugin_*_version` in `roles/caddy/defaults/main.yml`, updated by Renovate). Caddy is only rebuilt when `caddy_version`, the plugin list or a plugin version changes. The Caddyfile is validated before it is written and Caddy is reloaded, not restarted.
@@ -384,6 +386,28 @@ Use it if the provider firewall is not used or not trusted. The home server (cli
 
 To remove the firewall, set `enable_firewall: false` and run the playbook: it deletes the table, the boot unit and the rules file. ICMP, ICMPv6 and DHCPv6 replies are always allowed, so the VPS keeps its IPv6 address. The ICMP rule uses protocol numbers, so minimal images without `netbase` (`/etc/protocols`) work too. On container VPS (LXC, OpenVZ) without their own kernel, nftables may not be available; the rules are checked with `nft -c` before anything is loaded.
 
+## GeoIP country allowlist
+
+With `enable_geoip: true` the Caddy sites on the server only answer requests from the listed countries; every other request gets `403` (`caddy_geoip_blocked_status`). The check runs in Caddy before the rate limit, CrowdSec, the WAF and the reverse proxy.
+
+```yaml
+# group_vars/all.yml
+enable_geoip: true
+caddy_geoip_allowed_countries: [DE, AT, CH]
+# Optional: always reachable, e.g. a VPN or a monitoring address
+caddy_geoip_allowed_ips: [198.51.100.10, 2001:db8::/32]
+```
+
+- **Fail-closed**: an address that the database does not know (no country) is treated as a country that is not listed and is blocked. `UNK` in the list allows unknown addresses instead.
+- **Private clients**: with `caddy_geoip_allow_private: true` (default) loopback, RFC 1918 and ULA addresses bypass the check, so LAN, VPN and local monitoring keep working. Add more ranges to `caddy_geoip_allowed_ips`; link-local and CGNAT ranges are not included.
+- **Scope**: only HTTP(S) sites behind Caddy are filtered. Services without a `domain` (VPN, game servers, raw TCP/UDP) and non-HTTP ports are not touched. SSH, Rathole and ACME challenges are answered before the site routes, so certificate issuance and administration keep working.
+- **Behind a CDN**: with `caddy_trusted_proxies` and `caddy_client_ip_headers` the allowlist sees the visitor's address from the header, just like the rate limit and CrowdSec.
+- **Not authentication**: an allowed country still reaches the login page; keep your application's own authentication.
+
+The database is **DB-IP Lite Country** in MaxMind format (free, no account, updated monthly, licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)); attribution: [DB-IP](https://db-ip.com). It is downloaded to `/var/lib/caddy/geoip/dbip-country-lite.mmdb` on the first run (a failed download fails the run instead of leaving the allowlist without data) and refreshed by `webguard-caddy-geoip-update.timer` (`caddy_geoip_update_on_calendar`, weekly on Monday at 04:23, so a new monthly file is picked up within a week). A failed refresh keeps the previous file. Run it by hand with `sudo systemctl start webguard-caddy-geoip-update.service`; logs: `journalctl -u webguard-caddy-geoip-update.service`. Every update reloads Caddy gracefully.
+
+Turning the feature off (`enable_geoip: false`) removes the matcher from the Caddyfile, the plugin from the Caddy build, the timer, the units, the update script and the database.
+
 ## Rathole
 
 | Transport   | Encryption        | Notes                                 |
@@ -463,6 +487,8 @@ sudo cscli decisions list
 sudo cscli decisions list --origin blocklist-import
 sudo systemctl list-timers crowdsec-blocklist-import.timer
 sudo journalctl -u crowdsec-blocklist-import.service
+sudo systemctl list-timers webguard-caddy-geoip-update.timer
+sudo journalctl -u webguard-caddy-geoip-update.service
 ```
 
 Commands for the Web UI are in [CrowdSec Web UI](#crowdsec-web-ui).

@@ -20,6 +20,16 @@ enable_crowdsec_import: false # Blocklist import into CrowdSec
 enable_crowdsec_web_ui: false
 enable_coraza_waf: false # Coraza WAF plugin for Caddy
 enable_firewall: false # nftables firewall on the server (if the provider firewall is not used or trusted)
+enable_geoip: false # Country allowlist for the Caddy sites (DB-IP Lite database, updated monthly)
+
+# --- GeoIP country allowlist (only used with enable_geoip: true) ---
+# Sites behind Caddy reject requests from countries that are not listed here.
+# Tunnel services without a domain and non-HTTP traffic are not filtered.
+caddy_geoip_allowed_countries: [] # ISO 3166-1 alpha-2 codes, e.g. [DE, AT, CH]; UNK = unknown
+caddy_geoip_allowed_ips: [] # Always allowed, e.g. [198.51.100.10, 2001:db8::/32]
+caddy_geoip_allow_private: true # LAN, VPN and loopback clients bypass the country check
+# caddy_geoip_blocked_status: 403
+# caddy_geoip_update_on_calendar: "Mon *-*-* 04:23:00" # Weekly check for the monthly database
 
 # --- Coraza WAF (only used with enable_coraza_waf: true) ---
 coraza_mode_default: recommended # recommended | minimal | moderate | strict | off

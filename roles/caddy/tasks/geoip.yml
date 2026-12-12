@@ -1,0 +1,60 @@
+---
+# roles/caddy/tasks/geoip.yml
+# enable_geoip: the DB-IP Lite country database, its update timer and, in
+# Caddyfile.j2, the matcher that rejects countries outside the allowlist.
+# The database exists before the Caddyfile is validated: `caddy validate` opens
+# it, and a missing file would stop the run instead of blocking silently.
+
+- name: Create GeoIP database directory
+  ansible.builtin.file:
+    path: "{{ caddy_geoip_db_dir }}"
+    state: directory
+    owner: "{{ caddy_user }}"
+    group: "{{ caddy_group }}"
+    mode: "0750"
+
+- name: Install GeoIP update script
+  ansible.builtin.template:
+    src: webguard-caddy-geoip-update.sh.j2
+    dest: "{{ caddy_geoip_update_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install GeoIP update service
+  ansible.builtin.template:
+    src: webguard-caddy-geoip-update.service.j2
+    dest: /etc/systemd/system/webguard-caddy-geoip-update.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install GeoIP update timer
+  ansible.builtin.template:
+    src: webguard-caddy-geoip-update.timer.j2
+    dest: /etc/systemd/system/webguard-caddy-geoip-update.timer
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart GeoIP update timer
+
+# Only on the first run: the timer keeps the database current afterwards. A
+# failed download fails the run instead of leaving the allowlist without data.
+- name: Check for the GeoIP database
+  ansible.builtin.stat:
+    path: "{{ caddy_geoip_db_path }}"
+  register: caddy_geoip_db
+
+- name: Download the GeoIP database
+  ansible.builtin.systemd:
+    name: webguard-caddy-geoip-update.service
+    state: started
+    daemon_reload: true
+  when: not caddy_geoip_db.stat.exists
+
+- name: Enable and start the GeoIP update timer
+  ansible.builtin.systemd:
+    name: webguard-caddy-geoip-update.timer
+    enabled: true
+    state: started
+    daemon_reload: true
