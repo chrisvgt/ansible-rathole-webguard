@@ -319,6 +319,8 @@ Normal use of common self-hosted apps does not get users banned: the official Cr
 - imported bans bypass the DDNS whitelist of the engine, so the importer gets its own allowlist: the addresses of `dynamic_ddns_hostnames` (IPv4 and IPv6, resolved on each playbook run; a changed DDNS address is picked up on the next run) and `crowdsec_import_extra_allowlist` (IPs or CIDRs, e.g. your home or office)
 - feeds can be switched off one by one, e.g. `crowdsec_enable_tor: false`; all options and their defaults are in `roles/crowdsec_import/defaults/main.yml`
 
+The DDNS whitelist only prevents new bans. A decision that already exists stays until it expires (4 hours; with `duration_expr` longer for repeat offenders) or is lifted by hand with `sudo cscli decisions delete --ip <address>` (IPv4 or IPv6); the firewall bouncer applies that on its next poll (10 s). A ban from the blocklist importer comes back after that until the playbook has run once more, so its allowlist holds the current DDNS address.
+
 ## CrowdSec Web UI
 
 [crowdsec-web-ui](https://github.com/TheDuffman85/crowdsec-web-ui) is a dashboard for CrowdSec: alerts, decisions, statistics, metrics, allowlists and manual bans. It is optional and off by default. It needs **more resources** than the rest of the server, see below.
