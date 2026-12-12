@@ -10,9 +10,6 @@
     {% if enable_crowdsec | bool %}
     order crowdsec first
     {% endif %}
-    {% if enable_rate_limit | default(true) | bool %}
-    order rate_limit before basicauth
-    {% endif %}
     {#
     Order directive needed if ANY site has WAF enabled (global or per-site via coraza_mode).
     caddy_coraza_needed is computed in tasks/sites.yml (same fact decides the plugin build).
@@ -24,8 +21,15 @@
     {# appsec is only ordered with CrowdSec; Caddy rejects an unknown target #}
     order coraza_waf before {{ 'appsec' if enable_crowdsec | bool else 'reverse_proxy' }}
     {% endif %}
-    {% if enable_rate_limit | default(true) | bool and caddy_coraza_needed | bool %}
-    order rate_limit before coraza_waf
+
+    {#
+    rate_limit runs before the WAF, so WAF-blocked requests count against their
+    source too. It goes before the WAF when one is built, else before basicauth
+    (early in the chain). One line: a second `order` for the same directive
+    would move it again.
+    #}
+    {% if enable_rate_limit | default(true) | bool %}
+    order rate_limit before {{ 'coraza_waf' if caddy_coraza_needed | bool else 'basicauth' }}
     {% endif %}
 
     # Admin API on a socket only the caddy user can reach (default: TCP

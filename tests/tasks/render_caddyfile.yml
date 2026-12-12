@@ -79,6 +79,9 @@
       {{ caddy_effective_sites | map(attribute='domain') | list
          + caddy_effective_wildcard_sites | map(attribute='domain') | list
          + caddy_effective_extra_sites | map(attribute='domain') | list }}
+    # Exactly one `order rate_limit` line: before the WAF if it is built, else before basicauth
+    expected_rate_limit_target: "{{ 'coraza_waf' if caddy_coraza_needed | bool else 'basicauth' }}"
+    rate_limit_order_targets: "{{ caddyfile | regex_findall('(?m)^\\s*order rate_limit \\S+ (\\S+)$') }}"
     # One cache hint per served site, using the `?` prefix so an app's header wins
     static_asset_cache_hints: "{{ caddyfile | regex_findall('(?m)^\\s*header @static_assets [?]Cache-Control \"public, max-age=86400\"$') | length }}"
   ansible.builtin.assert:
@@ -98,6 +101,8 @@
       - enable_crowdsec | bool or caddyfile is not search('(?m)^\s*appsec$')
       - (caddyfile is search('(?m)^\s*rate_limit \{$')) == (enable_rate_limit | bool)
       - ('acme_dns cloudflare' in caddyfile) == (enable_cloudflare | bool)
+      # One order line for rate_limit: before the WAF when it is built, else at the front
+      - rate_limit_order_targets == ([expected_rate_limit_target] if enable_rate_limit | bool else [])
       # Security headers
       - caddyfile | regex_findall('Strict-Transport-Security "max-age=31536000"') | length == served_sites | int
       - caddyfile | regex_findall('(?m)^\\s*-Server$') | length == served_sites | int
