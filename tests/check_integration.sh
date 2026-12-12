@@ -400,6 +400,16 @@ check "Caddy uses the new key" "on $server 'grep -q \"api_key $new_key\" /etc/ca
 check "the Local API accepts the new key" "on $server \"curl -s -o /dev/null -w '%{http_code}' -I -H 'X-Api-Key: $new_key' http://127.0.0.1:8080/v1/decisions\" | grep -q 200"
 check "the site answers with the new key" "https | grep -q 'hello from the client'"
 
+# The key above is only passed with -e; the stored file still holds the generated
+# key. A run without it registers that key again, so the runs below (some only
+# tag caddy and would otherwise render a key the Local API has replaced) work.
+playbook >"$logs/key-stored.log" 2>&1 || {
+  tail -30 "$logs/key-stored.log"
+  fail=1
+}
+check "the generated key is used again without crowdsec_api_key" "! on $server 'grep -q \"api_key $new_key\" /etc/caddy/Caddyfile'"
+check "the site answers with the stored key" "https | grep -q 'hello from the client'"
+
 echo "== firewall removed from the running system"
 on "$server" 'nft delete table inet webguard'
 playbook --tags rathole,firewall >"$logs/reload.log" 2>&1 || {
