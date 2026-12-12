@@ -192,7 +192,7 @@ All other keys are Caddy site options:
 | `stream: true`                                                      | No response buffering (media), also disables AppSec                                   |
 | `disable_appsec: true`                                              | Skip CrowdSec AppSec for this site                                                    |
 | `rate_limit_events`, `rate_limit_window`                            | Rate limit per IP, default `500` per `1m`                                             |
-| `cache_paths`                                                       | Paths that get `Cache-Control: max-age=86400` (Jellyfin defaults)                     |
+| `cache_paths`                                                       | `Cache-Control: public, max-age=86400` unless the app sets one (Jellyfin defaults)    |
 | `proxy_timeout`                                                     | Dial and response header timeout for the backend                                      |
 | `enable_forward`, `forward_path`, `forward_path_port`, `forward_ip` | Send `forward_path*` to another local port, optionally with a fixed `X-Forwarded-For` |
 | `log_file`, `log_roll_size`, `log_roll_keep`, `log_roll_keep_for`   | Access log settings (traditional mode only)                                           |

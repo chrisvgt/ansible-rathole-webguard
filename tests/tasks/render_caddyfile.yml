@@ -79,6 +79,8 @@
       {{ caddy_effective_sites | map(attribute='domain') | list
          + caddy_effective_wildcard_sites | map(attribute='domain') | list
          + caddy_effective_extra_sites | map(attribute='domain') | list }}
+    # One cache hint per served site, using the `?` prefix so an app's header wins
+    static_asset_cache_hints: "{{ caddyfile | regex_findall('(?m)^\\s*header @static_assets [?]Cache-Control \"public, max-age=86400\"$') | length }}"
   ansible.builtin.assert:
     that:
       - brace_depth == [0, 0]
@@ -99,6 +101,9 @@
       # Security headers
       - caddyfile | regex_findall('Strict-Transport-Security "max-age=31536000"') | length == served_sites | int
       - caddyfile | regex_findall('(?m)^\\s*-Server$') | length == served_sites | int
+      # The cache hint is a default, so an app's own Cache-Control wins; ETags pass through
+      - static_asset_cache_hints | int == served_sites | int
+      - "'{http.response.header.ETag}' not in caddyfile"
       - "'X-XSS-Protection' not in caddyfile"
       - (caddyfile is search('(?m)^\\s*local_certs$')) == (caddy_local_certs | bool)
       # Admin API only on a socket the caddy user owns
