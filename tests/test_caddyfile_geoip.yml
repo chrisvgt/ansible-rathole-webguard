@@ -1,0 +1,115 @@
+---
+# tests/test_caddyfile_geoip.yml
+# Render the Caddyfile for the country allowlist: one guard per site block,
+# before every other handler, and no leftover matcher when it is turned off
+
+- name: Render Caddyfile with a GeoIP allowlist
+  hosts: srv
+  gather_facts: false
+  vars:
+    enable_wildcard: false
+    enable_crowdsec: false
+    enable_rate_limit: false
+    enable_coraza_waf: false
+    enable_cloudflare: false
+  tasks:
+    # set_fact, because the role defaults loaded by the render task beat play vars
+    - name: Enable the GeoIP allowlist
+      ansible.builtin.set_fact:
+        enable_geoip: true
+        caddy_geoip_allowed_countries: [DE, AT]
+        caddy_geoip_allowed_ips: [198.51.100.10, 2001:db8::/32]
+
+    - name: Render and check structure
+      ansible.builtin.include_tasks: tasks/render_caddyfile.yml
+
+    - name: Check the guard in every site
+      ansible.builtin.assert:
+        that:
+          - caddyfile | regex_findall('(?m)^\s*@geoip_blocked \{$') | length == (caddy_effective_sites | length)
+          - caddyfile | regex_findall('(?m)^\s*respond @geoip_blocked 403$') | length == (caddy_effective_sites | length)
+          - caddyfile | regex_findall('allow_countries DE AT') | length == (caddy_effective_sites | length)
+          - >-
+            caddyfile | regex_findall('not client_ip private_ranges 198\.51\.100\.10 2001:db8::/32') | length
+            == (caddy_effective_sites | length)
+          - "'db_path /var/lib/caddy/geoip/dbip-country-lite.mmdb' in caddyfile"
+          # The guard runs before the proxy and would be pointless behind it
+          - caddyfile.index('respond @geoip_blocked 403') < caddyfile.index('reverse_proxy localhost:')
+
+- name: Render Caddyfile with a GeoIP allowlist in wildcard mode
+  hosts: srv
+  gather_facts: false
+  vars:
+    enable_wildcard: true
+    enable_cloudflare: true
+    enable_crowdsec: false
+    enable_rate_limit: false
+    enable_coraza_waf: false
+  tasks:
+    - name: Enable the GeoIP allowlist
+      ansible.builtin.set_fact:
+        enable_geoip: true
+        caddy_geoip_allowed_countries: [DE]
+        caddy_geoip_allowed_ips: []
+
+    - name: Render and check structure
+      ansible.builtin.include_tasks: tasks/render_caddyfile.yml
+
+    - name: Check the guard covers the whole base domain
+      ansible.builtin.assert:
+        that:
+          - >-
+            caddyfile | regex_findall('(?m)^\s*respond @geoip_blocked 403$') | length
+            == (caddy_effective_wildcard_sites | length) + (caddy_effective_extra_sites | length)
+          - caddyfile.index('respond @geoip_blocked 403') < caddyfile.index('handle @web {')
+
+- name: Render Caddyfile without the GeoIP allowlist
+  hosts: srv
+  gather_facts: false
+  vars:
+    enable_wildcard: false
+    enable_crowdsec: false
+    enable_rate_limit: false
+    enable_coraza_waf: false
+    enable_cloudflare: false
+  tasks:
+    - name: Turn the GeoIP allowlist off
+      ansible.builtin.set_fact:
+        enable_geoip: false
+
+    - name: Render and check structure
+      ansible.builtin.include_tasks: tasks/render_caddyfile.yml
+
+    - name: Check that no matcher is left behind
+      ansible.builtin.assert:
+        that:
+          - "'maxmind_geolocation' not in caddyfile"
+          - "'@geoip_blocked' not in caddyfile"
+          - "'client_ip' not in caddyfile"
+
+- name: Render Caddyfile without a private-address bypass
+  hosts: srv
+  gather_facts: false
+  vars:
+    enable_wildcard: false
+    enable_crowdsec: false
+    enable_rate_limit: false
+    enable_coraza_waf: false
+    enable_cloudflare: false
+  tasks:
+    - name: Allow only the listed countries
+      ansible.builtin.set_fact:
+        enable_geoip: true
+        caddy_geoip_allowed_countries: [DE]
+        caddy_geoip_allowed_ips: []
+        caddy_geoip_allow_private: false
+
+    - name: Render and check structure
+      ansible.builtin.include_tasks: tasks/render_caddyfile.yml
+
+    - name: Check the guard without a bypass
+      ansible.builtin.assert:
+        that:
+          - "'@geoip_blocked {' in caddyfile"
+          # An empty client_ip matcher would be invalid Caddyfile syntax
+          - "'client_ip' not in caddyfile"

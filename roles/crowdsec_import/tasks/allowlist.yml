@@ -21,4 +21,4 @@
       {{ crowdsec_import_ddns_lookup.results | default([])
          | rejectattr('skipped', 'defined')
          | map(attribute='stdout_lines') | flatten
-         | map('regex_search', '^[0-9a-fA-F:.]+') | select | unique | sort | list }}
+         | map('regex_search', crowdsec_import_ddns_address_pattern) | select | unique | sort | list }}

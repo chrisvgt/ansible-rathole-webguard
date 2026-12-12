@@ -33,15 +33,18 @@ caddy_plugins: []
 # Versions of the built-in plugins (xcaddy --with module@version). A change
 # rebuilds Caddy once, because the plugin list hash changes.
 # renovate: datasource=go depName=github.com/hslatman/caddy-crowdsec-bouncer
-caddy_plugin_crowdsec_version: "v0.15.0"
+caddy_plugin_crowdsec_version: "v0.15.1"
 # renovate: datasource=go depName=github.com/caddy-dns/cloudflare
 caddy_plugin_cloudflare_version: "v0.2.4"
 # renovate: datasource=go depName=github.com/corazawaf/coraza-caddy/v2
-caddy_plugin_coraza_version: "v2.6.2"
+caddy_plugin_coraza_version: "v2.7.0"
 # caddy-ratelimit has a single old tag (v0.1.0); this is the pseudo-version of
 # the current main commit. Renovate's go datasource tracks it.
 # renovate: datasource=go depName=github.com/mholt/caddy-ratelimit
 caddy_plugin_ratelimit_version: "v0.1.1-0.20260612195517-5625512f24f6"
+# GeoIP country allowlist (enable_geoip): matcher for the DB-IP Lite database
+# renovate: datasource=go depName=github.com/porech/caddy-maxmind-geolocation
+caddy_plugin_maxmind_geolocation_version: "v1.0.3"
 
 # --- Client IP behind a CDN / reverse proxy (off by default) ---
 # Source ranges of the proxy in front of Caddy, e.g. Cloudflare's. Only requests
@@ -50,6 +53,24 @@ caddy_plugin_ratelimit_version: "v0.1.1-0.20260612195517-5625512f24f6"
 caddy_trusted_proxies: []
 # Headers carrying the client IP, e.g. [CF-Connecting-IP] or [X-Forwarded-For]
 caddy_client_ip_headers: []
+
+# --- GeoIP country allowlist (enable_geoip) ---
+# Sites behind Caddy reject requests from countries that are not in the list.
+# Explicitly listed addresses and, by default, private ranges stay reachable.
+# Tunnel services without a domain and non-HTTP traffic are not filtered.
+caddy_geoip_allowed_countries: [] # ISO 3166-1 alpha-2 codes, e.g. [DE, AT, CH]; UNK matches unknown
+caddy_geoip_allowed_ips: [] # Extra addresses/CIDRs, e.g. [198.51.100.10, 2001:db8::/32]
+caddy_geoip_allow_private: true # LAN, VPN and loopback clients bypass the country check
+caddy_geoip_blocked_status: 403 # HTTP status for blocked requests
+
+# DB-IP Lite Country (MaxMind format, CC BY-SA 4.0, no account needed,
+# updated monthly). The file is downloaded before the Caddyfile is validated,
+# because `caddy validate` opens it.
+caddy_geoip_db_dir: "{{ caddy_data_dir }}/geoip"
+caddy_geoip_db_path: "{{ caddy_geoip_db_dir }}/dbip-country-lite.mmdb"
+caddy_geoip_download_url_base: "https://download.db-ip.com/free"
+caddy_geoip_update_script: "/usr/local/sbin/webguard-caddy-geoip-update"
+caddy_geoip_update_on_calendar: "Mon *-*-* 04:23:00" # Weekly check for the monthly database
 
 # --- Coraza Audit Log Rotation (logrotate, checked daily) ---
 caddy_coraza_audit_log_max_size: 10M # Rotate once a file exceeds this size

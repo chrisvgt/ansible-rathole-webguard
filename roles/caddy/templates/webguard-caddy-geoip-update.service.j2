@@ -1,0 +1,30 @@
+# File Managed by Ansible
+# roles/caddy/templates/webguard-caddy-geoip-update.service.j2
+
+[Unit]
+Description=Update the DB-IP country database for Caddy
+Documentation=https://db-ip.com
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart={{ caddy_geoip_update_script }}
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=webguard-caddy-geoip-update
+
+# The script only downloads over HTTPS and replaces the database; it reloads
+# Caddy through the systemd socket. Nothing else on the host is writable.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths={{ caddy_geoip_db_dir }}
+
+Nice=10

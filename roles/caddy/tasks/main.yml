@@ -99,7 +99,9 @@
          + (caddy_coraza_needed | bool | ternary(
               ['github.com/corazawaf/coraza-caddy/v2@' ~ caddy_plugin_coraza_version], []))
          + (enable_rate_limit | default(true) | bool | ternary(
-              ['github.com/mholt/caddy-ratelimit@' ~ caddy_plugin_ratelimit_version], [])) }}
+              ['github.com/mholt/caddy-ratelimit@' ~ caddy_plugin_ratelimit_version], []))
+         + (enable_geoip | default(false) | bool | ternary(
+              ['github.com/porech/caddy-maxmind-geolocation@' ~ caddy_plugin_maxmind_geolocation_version], [])) }}
 
 - name: Compute hash of effective Caddy plugins
   ansible.builtin.set_fact:
@@ -177,6 +179,16 @@
     mode: "0600"
   no_log: true
   notify: Restart Caddy
+
+# The database must exist before the Caddyfile is validated below: the matcher
+# opens it during validation. Without enable_geoip an earlier setup is removed.
+- name: Configure the GeoIP country allowlist
+  ansible.builtin.include_tasks: geoip.yml
+  when: enable_geoip | default(false) | bool
+
+- name: Remove the GeoIP country allowlist of an earlier run
+  ansible.builtin.include_tasks: geoip_remove.yml
+  when: not (enable_geoip | default(false) | bool)
 
 # Caddy runs before the crowdsec role, so the bouncer key is resolved here first
 - name: Resolve CrowdSec bouncer key

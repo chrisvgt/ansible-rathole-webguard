@@ -88,10 +88,14 @@ crowdsec_import_allowlist_entries: >-
 # Imported decisions also bypass the postoverflow whitelist of the crowdsec
 # role, so without this the own (DDNS) addresses could be banned by a blocklist.
 # When dynamic_whitelist_enabled is true, the role resolves dynamic_ddns_hostnames
-# on the server on every run and adds the addresses; a changed address is only
-# picked up by the next run of the playbook. Add fixed addresses and ranges
-# (e.g. a VPN or office network) here:
+# on the server on every run and adds the addresses (IPv4 and IPv6); a changed
+# address is only picked up by the next run of the playbook. Add fixed addresses
+# and ranges (e.g. a VPN or office network) here:
 crowdsec_import_extra_allowlist: []
+
+# `getent ahosts` prints one address per line ("<address>  STREAM ..."), for
+# both families. This keeps the address part, so IPv6 stays intact.
+crowdsec_import_ddns_address_pattern: "^[0-9a-fA-F:.]+"
 
 # Provider allowlists - auto-fetch IP ranges from well-known providers
 # ALLOWLIST_GITHUB: Fetches GitHub's IP ranges from https://api.github.com/meta

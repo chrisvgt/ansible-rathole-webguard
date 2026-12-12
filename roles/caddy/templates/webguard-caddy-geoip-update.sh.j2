@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# File Managed by Ansible
+# roles/caddy/templates/webguard-caddy-geoip-update.sh.j2
+#
+# Downloads the current DB-IP Lite country database (MaxMind format, published
+# monthly) and atomically replaces the file Caddy reads. A failed download or an
+# invalid archive keeps the previous database: a broken file never replaces a
+# working one, and a missing country never allows a request.
+set -euo pipefail
+
+db={{ caddy_geoip_db_path | quote }}
+url_base={{ caddy_geoip_download_url_base | quote }}
+dir=$(dirname "$db")
+gz=$(mktemp "$dir/.dbip-country-lite.XXXXXX.gz")
+new=$(mktemp "$dir/.dbip-country-lite.XXXXXX")
+
+cleanup() {
+  rm -f "$gz" "$new"
+}
+trap cleanup EXIT
+
+# The file for the current month appears during its first day; fall back to the
+# previous month so a run on the 1st does not fail.
+month=$(date +%Y-%m)
+if ! curl -fsS --max-time 300 --retry 2 -o "$gz" "$url_base/dbip-country-lite-$month.mmdb.gz"; then
+  month=$(date -d 'last month' +%Y-%m)
+  curl -fsS --max-time 300 --retry 2 -o "$gz" "$url_base/dbip-country-lite-$month.mmdb.gz"
+fi
+
+gzip -dc "$gz" >"$new"
+
+# Reject truncated files and error pages that gzip still accepted: a MaxMind
+# database is several megabytes and ends with its metadata marker.
+size=$(stat -c %s "$new")
+if [[ $size -lt 1000000 ]] || ! tail -c 1024 "$new" | grep -qa 'MaxMind.com'; then
+  echo "downloaded database is invalid ($size bytes)" >&2
+  exit 1
+fi
+
+chown {{ caddy_user }}:{{ caddy_group }} "$new"
+chmod 0640 "$new"
+mv -f "$new" "$db"
+echo "installed the DB-IP country database of $month ($size bytes)"
+
+# Caddy is not running during the first playbook run and starts with the new
+# file later. On a live host the running process still has the old database.
+if systemctl is-active --quiet caddy; then
+  systemctl reload caddy
+fi

@@ -80,7 +80,7 @@ crowdsec_bouncer_key_file: /etc/crowdsec/caddy.bouncer.key
 # repositories), checked against the SHA256 that GitHub shows for the asset. A
 # version change replaces only the programs.
 # renovate: datasource=github-releases depName=crowdsecurity/crowdsec extractVersion=^v(?<version>.+)$
-crowdsec_version: "1.8.2"
+crowdsec_version: "1.8.3"
 # renovate: datasource=github-releases depName=crowdsecurity/cs-firewall-bouncer extractVersion=^v(?<version>.+)$
 crowdsec_firewall_bouncer_version: "0.0.38"
 

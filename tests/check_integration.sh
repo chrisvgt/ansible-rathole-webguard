@@ -17,7 +17,7 @@ server_os=${SERVER_OS:-debian13}
 client_os=${CLIENT_OS:-debian13}
 # Arch Linux as published, with systemd but without Python, sudo and sshd
 # renovate: datasource=docker depName=archlinux versioning=regex:^base-(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$
-arch_image=archlinux:base-20261108.0.623074@sha256:d4594bb2300cba11f41c2f27923eb56f63d9988909c402f9c95517d1e362c899
+arch_image=archlinux:base-20261206.0.635019@sha256:7ce4d7b3fadf988721f261c0905557907eaa30f6edc3ada279b0515cdfe567bc
 net=webguard-it
 server=it-server
 client=it-client
@@ -177,6 +177,8 @@ https() { on "$client" "curl -sk --max-time 5 --resolve web.test:443:$server_ip 
 diagnose() {
   echo "--- diagnostics"
   echo "HTTP status: $(https -o /dev/null -w '%{http_code}' || true)"
+  echo "Caddy on the server:"
+  on "$server" 'systemctl is-active caddy; journalctl -u caddy --no-pager -n 30' || true
   echo "server, Rathole port on 127.0.0.1:18080:"
   on "$server" 'curl -s --max-time 3 http://127.0.0.1:18080/' || true
   echo "client, app on 127.0.0.1:8080:"
@@ -199,6 +201,15 @@ check "the app sees the client IP, the scheme and the host" \
   "grep -qx 'X-Forwarded-For: $client_ip' <<<\"\$headers\" && grep -qx 'X-Forwarded-Proto: https' <<<\"\$headers\" && grep -qx 'X-Forwarded-Host: web.test' <<<\"\$headers\""
 check "HSTS is sent" "https -I | grep -qi '^strict-transport-security: max-age=31536000'"
 check "no Server header" "! https -I | grep -qi '^server:'"
+# A TEST-NET address has no country in the database; the allowlist is fail-closed
+geoblocked() { on "$client" "curl -sk -o /dev/null -w '%{http_code}' --max-time 5 --resolve web.test:443:$server_ip -H 'X-Forwarded-For: 203.0.113.7' https://web.test/"; }
+check "an address outside the GeoIP allowlist is blocked" "geoblocked | grep -qx 403"
+check "a private address passes the GeoIP allowlist" "https | grep -q 'hello from the client'"
+check "the GeoIP database is installed" "on $server 'test -s /var/lib/caddy/geoip/dbip-country-lite.mmdb'"
+check "the GeoIP database is a MaxMind database" "on $server 'tail -c 1024 /var/lib/caddy/geoip/dbip-country-lite.mmdb | grep -qa MaxMind.com'"
+check "the GeoIP database is refreshed monthly" "on $server 'systemctl is-enabled webguard-caddy-geoip-update.timer'"
+check "the GeoIP update script is installed" "on $server 'test -x /usr/local/sbin/webguard-caddy-geoip-update'"
+check "the GeoIP matcher is compiled into Caddy" "on $server 'caddy list-modules | grep -qx http.matchers.maxmind_geolocation'"
 check "Caddy admin API only on its socket" "on $server 'test -S /run/caddy/admin.sock && ! curl -s --max-time 2 http://localhost:2019/config/'"
 check "Caddy sandbox exposure below 2" "on $server \"systemd-analyze security caddy.service | tail -1 | grep -qE 'level for caddy.service: [01]\\.'\""
 # Reverse service: the client listens, the server connects to its own Local API,
@@ -360,6 +371,12 @@ done
 # Before the key change: that key is only passed with -e, these runs use the
 # stored one.
 echo "== CrowdSec version change"
+# Arch Linux: the role keeps an existing config.yaml, and 1.8.1 cannot read the
+# pprof block that 1.8.3 added. Delete the file as the README describes for a
+# downgrade, so the older archive installs the configuration of that version.
+if [[ $server_os == arch ]]; then
+  on "$server" 'rm -f /etc/crowdsec/config.yaml'
+fi
 playbook -e crowdsec_version=1.8.1 -e crowdsec_firewall_bouncer_version=0.0.34 --tags crowdsec >"$logs/older.log" 2>&1 || {
   tail -30 "$logs/older.log"
   fail=1
@@ -382,6 +399,16 @@ playbook -e "crowdsec_api_key=$new_key" --tags caddy,crowdsec >"$logs/key.log" 2
 check "Caddy uses the new key" "on $server 'grep -q \"api_key $new_key\" /etc/caddy/Caddyfile'"
 check "the Local API accepts the new key" "on $server \"curl -s -o /dev/null -w '%{http_code}' -I -H 'X-Api-Key: $new_key' http://127.0.0.1:8080/v1/decisions\" | grep -q 200"
 check "the site answers with the new key" "https | grep -q 'hello from the client'"
+
+# The key above is only passed with -e; the stored file still holds the generated
+# key. A run without it registers that key again, so the runs below (some only
+# tag caddy and would otherwise render a key the Local API has replaced) work.
+playbook >"$logs/key-stored.log" 2>&1 || {
+  tail -30 "$logs/key-stored.log"
+  fail=1
+}
+check "the generated key is used again without crowdsec_api_key" "! on $server 'grep -q \"api_key $new_key\" /etc/caddy/Caddyfile'"
+check "the site answers with the stored key" "https | grep -q 'hello from the client'"
 
 echo "== firewall removed from the running system"
 on "$server" 'nft delete table inet webguard'
@@ -439,6 +466,23 @@ playbook -e enable_firewall=false --tags firewall >"$logs/off.log" 2>&1 || {
 }
 check "turning the firewall off removes it" "! on $server 'nft list tables' | grep -q webguard"
 check "the site still answers" "https | grep -q 'hello from the client'"
+
+echo "== GeoIP off"
+playbook -e enable_geoip=false --tags caddy >"$logs/geoip-off.log" 2>&1 || {
+  tail -30 "$logs/geoip-off.log"
+  fail=1
+}
+check "turning the GeoIP allowlist off removes the matcher" "! on $server 'grep -q maxmind_geolocation /etc/caddy/Caddyfile'"
+check "turning the GeoIP allowlist off removes the timer" "! on $server 'systemctl is-enabled webguard-caddy-geoip-update.timer'"
+check "turning the GeoIP allowlist off removes the unit and the script" "on $server '! test -e /etc/systemd/system/webguard-caddy-geoip-update.timer && ! test -e /usr/local/sbin/webguard-caddy-geoip-update'"
+check "turning the GeoIP allowlist off removes the database" "on $server '! test -e /var/lib/caddy/geoip'"
+check "turning the GeoIP allowlist off rebuilds Caddy without the matcher" "! on $server 'caddy list-modules' | grep -q maxmind"
+check "Caddy runs after the GeoIP removal" "on $server 'systemctl is-active caddy'"
+if ! site_up; then
+  echo "FAIL the site still answers without the GeoIP allowlist"
+  fail=1
+  diagnose
+fi
 
 echo "== CrowdSec Web UI image of an earlier version"
 # A tiny image under the same repository (no download) stands for the old version
