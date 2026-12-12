@@ -31,6 +31,9 @@ EOF
 # Test only: ntfy messages go to a local listener
 sed -i 's|^url: .*|url: http://127.0.0.1:18099/|' /etc/crowdsec/notifications/ntfy.yaml
 (while :; do printf 'HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n' | nc -l -p 18099 >>/tmp/ntfy.txt; done) &
+# Test only: an IPv6 DDNS address for the whitelist, resolved via /etc/hosts so
+# no IPv6 network is needed. The container is disposable, editing it is fine.
+printf '2001:db8::20 home6.example.test\n' >>/etc/hosts
 # Test only: no journal in the container, the Rathole log comes from a file
 cat >/etc/crowdsec/acquis.d/rathole.yaml <<'EOF'
 filenames: [/var/log/rathole.log]
@@ -114,6 +117,9 @@ for i in 1 2 3 4 5 6 7 8; do
 done
 for i in 1 2 3 4 5 6 7 8; do log 198.51.100.10 POST /api/items 400; done
 for i in 1 2 3 4 5 6 7 8; do log 198.51.100.20 POST /api/auth/login 400; done
+# IPv6: the whitelisted DDNS address and one that is not whitelisted
+for i in 1 2 3 4 5 6 7 8; do log 2001:db8::20 POST /api/auth/login 400; done
+for i in 1 2 3 4 5 6 7 8; do log 2001:db8::21 POST /api/auth/login 400; done
 # Private addresses are never banned by the profiles (and the rolled log is not read)
 for i in 1 2 3 4 5 6 7 8; do log 10.0.0.5 POST /api/auth/login 400; done
 for i in 1 2 3 4 5 6 7 8; do LOGFILE=$rolled log 198.51.100.70 POST /api/auth/login 400; done
@@ -153,6 +159,8 @@ check "private address: no ban" no_decision 10.0.0.5
 check "rolled Caddy log is not read: no ban" no_decision 198.51.100.70
 check "rolled Caddy log is not read: no alert" sh -c "! echo '$alerts' | grep -q 198.51.100.70"
 check "DDNS whitelist: no ban" no_decision 198.51.100.20
+check "IPv6 DDNS whitelist: no ban" no_decision 2001:db8::20
+check "IPv6 brute force: ban" has_ban 2001:db8::21
 check "Jellyfin missing thumbnails: no ban" no_decision 198.51.100.31
 check "client with an expired session (401): no ban" no_decision 198.51.100.32
 check "Jellyfin progress reports (403): no ban" no_decision 198.51.100.33

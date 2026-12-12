@@ -157,6 +157,17 @@
           - crowdsec_import_ddns_ips | select('search', '[a-z]') | list | select('search', '^[0-9a-f:]+$') | list == crowdsec_import_ddns_ips | select('search', '[a-z]') | list
           - crowdsec_import_ddns_ips | reject('match', '^[0-9a-fA-F:.]+$') | list == []
 
+    # getent ahosts prints one address per line, for IPv4 and IPv6
+    - name: Keep IPv6 addresses from the getent output
+      ansible.builtin.assert:
+        that:
+          - test_addresses | sort == ['198.51.100.20', '2001:db8::20']
+      vars:
+        test_addresses: >-
+          {{ ['198.51.100.20  STREAM', '2001:db8::20  STREAM', '2001:db8::20  DGRAM']
+             | map('regex_search', crowdsec_import_ddns_address_pattern)
+             | select | unique | list }}
+
     - name: Resolve nothing without dynamic_whitelist_enabled
       ansible.builtin.include_tasks: ../roles/crowdsec_import/tasks/allowlist.yml
       vars:
