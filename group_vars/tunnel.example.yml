@@ -88,7 +88,7 @@ duration_expr: true # Enable dynamic increase of blocking time
 # crowdsec_web_ui_memory_max: "512m" # Container memory limit
 
 # --- CrowdSec whitelist: never ban your own (dynamic) home IP ---
-dynamic_whitelist_enabled: false # Resolve the hostnames below and whitelist their IPs
+dynamic_whitelist_enabled: false # Resolve the hostnames below and whitelist their addresses (IPv4 and IPv6)
 dynamic_ddns_hostnames:
   - "ddns.example.com"
 

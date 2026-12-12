@@ -166,7 +166,7 @@ The Cloudflare token only needs to be set as `cloudflare_api_token`. Ansible wri
 
 Without `group_vars/all.yml` these defaults apply. Flags can also be set per tuple in `group_vars/tunnel_<name>.yml` or per host in `host_vars/<host>.yml`. The same goes for every role setting in `roles/<role>/defaults/main.yml` (memory limits, Caddy build settings, ...). Settings of the Coraza WAF (`coraza_file_whitelist_*`, audit log, body limits) are in `group_vars/all.example.yml`.
 
-Settings that belong to one tuple are in `group_vars/tunnel.example.yml`: the tunnel (`rathole_*`), `tunnel_services`, the CrowdSec keys, `crowdsec_web_ui_*`, `cloudflare_api_token` and the [swap](#small-host-tuning-system-role) settings. Server options there: `ntfy_enabled` (a push message per ban with service, rule, request, origin and the `cscli decisions delete --ip` command to lift it), `dynamic_whitelist_enabled` with `dynamic_ddns_hostnames` (never ban your own DDNS IPs), `duration_expr` (longer bans for repeat offenders).
+Settings that belong to one tuple are in `group_vars/tunnel.example.yml`: the tunnel (`rathole_*`), `tunnel_services`, the CrowdSec keys, `crowdsec_web_ui_*`, `cloudflare_api_token` and the [swap](#small-host-tuning-system-role) settings. Server options there: `ntfy_enabled` (a push message per ban with service, rule, request, origin and the `cscli decisions delete --ip` command to lift it), `dynamic_whitelist_enabled` with `dynamic_ddns_hostnames` (never ban your own DDNS addresses, IPv4 and IPv6), `duration_expr` (longer bans for repeat offenders).
 
 ### Services
 
@@ -316,7 +316,7 @@ Normal use of common self-hosted apps does not get users banned: the official Cr
 - installed with pipx into `/opt/crowdsec-blocklist-import`, owned by root, pinned to the commit `crowdsec_import_commit` (the commit of the tag `crowdsec_import_version`; a tag can be moved, so it is only used to check the installed version)
 - runs as the system user `crowdsec-import` from a sandboxed systemd service and timer
 - creates its own LAPI machine and bouncer, with a generated password (or `crowdsec_machine_password`)
-- imported bans bypass the DDNS whitelist of the engine, so the importer gets its own allowlist: the IPs of `dynamic_ddns_hostnames` (resolved on each playbook run; a changed DDNS address is picked up on the next run) and `crowdsec_import_extra_allowlist` (IPs or CIDRs, e.g. your home or office)
+- imported bans bypass the DDNS whitelist of the engine, so the importer gets its own allowlist: the addresses of `dynamic_ddns_hostnames` (IPv4 and IPv6, resolved on each playbook run; a changed DDNS address is picked up on the next run) and `crowdsec_import_extra_allowlist` (IPs or CIDRs, e.g. your home or office)
 - feeds can be switched off one by one, e.g. `crowdsec_enable_tor: false`; all options and their defaults are in `roles/crowdsec_import/defaults/main.yml`
 
 ## CrowdSec Web UI
