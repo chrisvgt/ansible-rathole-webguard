@@ -2,6 +2,7 @@
 # tests/test_firewall_geoip.yml
 # The GeoIP table covers the web ports and public tunnel services, keeps SSH
 # and Rathole open, and the update script turns the DB-IP CSV into nft ranges
+# that nft accepts
 
 - name: Render the GeoIP rules
   hosts: srv
@@ -101,34 +102,50 @@
         executable: /bin/bash
       changed_when: true
 
-    # The script loads the table with nft, which needs CAP_NET_ADMIN and the
-    # conntrack module: run it in a user namespace; fail in CI when it cannot
+    # The script loads the table with nft. A stub in PATH runs `nft -c` instead:
+    # the whole transaction with the ranges is checked, nothing is loaded. nft
+    # needs CAP_NET_ADMIN and the conntrack module even for a check: sudo, a
+    # user namespace or root; fail in CI when none of them can load nft_ct
     - name: Run the update script
       ansible.builtin.shell: |
         set -o pipefail
         probe='table inet probe { chain input { type filter hook input priority filter; ct state established accept; }; }'
-        if ! echo "$probe" | unshare -rn nft -c -f - >/dev/null 2>&1; then
+        for prefix in "sudo -n" "unshare -rn" ""; do
+          if echo "$probe" | $prefix nft -c -f - >/dev/null 2>&1; then
+            found=1
+            break
+          fi
+        done
+        if [[ -z ${found:-} ]]; then
           if [[ -n ${CI:-} ]]; then
             echo "nft check failed: the kernel cannot load nf_tables/nft_ct" >&2
             exit 1
           fi
-          echo "skipped: the update script needs nf_tables/nft_ct in a user namespace"
+          echo "skipped: the update script needs nf_tables/nft_ct"
           exit 0
         fi
-        unshare -rn bash -c '
-          set -e
-          bash {{ test_dir | quote }}/update.sh
-          nft list set inet webguard_geoip allow4
-          nft list set inet webguard_geoip allow6
-          echo "lookup DE"; nft get element inet webguard_geoip allow4 "{ 1.178.10.7 }"
-          echo "lookup private"; nft get element inet webguard_geoip allow4 "{ 10.1.2.3 }"
-          if nft get element inet webguard_geoip allow4 "{ 1.0.0.7 }" 2>/dev/null; then echo "AU is allowed"; exit 1; fi
-          if nft get element inet webguard_geoip allow4 "{ 203.0.113.7 }" 2>/dev/null; then echo "unknown is allowed"; exit 1; fi
-          # A country without ranges keeps the loaded ranges
-          sed -i "s/^countries=.*/countries=\"DE XX\"/" {{ test_dir | quote }}/update.sh
-          if bash {{ test_dir | quote }}/update.sh; then echo "missing country accepted"; exit 1; fi
-          nft get element inet webguard_geoip allow4 "{ 2.16.0.0 }"
-        '
+        mkdir -p {{ test_dir | quote }}/bin
+        printf '#!/bin/sh\nexec %s %s -c "$@"\n' "$prefix" "$(command -v nft)" >{{ test_dir | quote }}/bin/nft
+        chmod +x {{ test_dir | quote }}/bin/nft
+        export PATH={{ test_dir | quote }}/bin:$PATH
+        bash {{ test_dir | quote }}/update.sh
+        cat {{ (test_dir ~ '/ranges/countries.nft') | quote }}
+        # A country without ranges keeps the previous ranges
+        cp {{ (test_dir ~ '/ranges/countries.nft') | quote }} {{ test_dir | quote }}/previous.nft
+        sed -i 's/^countries=.*/countries="DE XX"/' {{ test_dir | quote }}/update.sh
+        if bash {{ test_dir | quote }}/update.sh; then
+          echo "missing country accepted"
+          exit 1
+        fi
+        cmp {{ (test_dir ~ '/ranges/countries.nft') | quote }} {{ test_dir | quote }}/previous.nft
+        # Ranges nft rejects keep the previous ranges
+        sed -i 's/^countries=.*/countries="DE AT"/' {{ test_dir | quote }}/update.sh
+        printf '#!/bin/sh\nexit 1\n' >{{ test_dir | quote }}/bin/nft
+        if bash {{ test_dir | quote }}/update.sh; then
+          echo "rejected ranges accepted"
+          exit 1
+        fi
+        cmp {{ (test_dir ~ '/ranges/countries.nft') | quote }} {{ test_dir | quote }}/previous.nft
       args:
         executable: /bin/bash
       register: test_update
@@ -139,16 +156,20 @@
         msg: "{{ test_update.stdout }}"
       when: test_update.stdout is search('skipped')
 
-    - name: Check the loaded ranges
+    - name: Check the generated ranges
       ansible.builtin.assert:
         that:
           - "'loaded the DB-IP country ranges' in test_update.stdout"
-          - "'1.178.10.0/24' in test_update.stdout"
-          - "'2.16.0.0' in test_update.stdout"
-          - "'2a00:1000::/32' in test_update.stdout"
-          - "'2001:db8::/32' in test_update.stdout"
+          - "'add element inet webguard_geoip allow4 {' in test_update.stdout"
+          - "'add element inet webguard_geoip allow6 {' in test_update.stdout"
+          - "'1.178.10.0-1.178.10.255' in test_update.stdout"
+          - "'  2.16.0.0' in test_update.stdout"
+          - "'2a00:1000::-2a00:1000:ffff:ffff:ffff:ffff:ffff:ffff' in test_update.stdout"
+          # Other countries are not allowed
           - "'1.0.0.0' not in test_update.stdout"
+          - "'100.0.0.0' not in test_update.stdout"
           - "'no ranges for country XX' in test_update.stderr"
+          - "'keeping the previous ones' in test_update.stderr"
         fail_msg: "{{ test_update.stdout }} {{ test_update.stderr }}"
       when: test_update.stdout is not search('skipped')
 
