@@ -1,10 +1,9 @@
 name: Integration
 
 "on":
-  # Changes reach develop through pull requests, which already ran this, and
-  # the release pull request runs it again; a push run there would repeat it
-  push:
-    branches: [main]
+  # Changes reach develop and main only through pull requests, which must pass
+  # this before merging; a push run would repeat the same code and only add
+  # another chance for outside failures (package updates, registry limits)
   pull_request:
     branches: [main, develop]
   # Weekly: new Arch Linux packages and upstream releases between changes
