@@ -68,6 +68,9 @@
         url: https://packagecloud.io/crowdsec/crowdsec/gpgkey
         return_content: true
       register: crowdsec_apt_key_download
+      until: crowdsec_apt_key_download is succeeded
+      retries: 5
+      delay: 2
       check_mode: false
       when: not crowdsec_apt_key_stored_ok | bool
 

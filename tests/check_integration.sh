@@ -334,11 +334,12 @@ if ! playbook | tee "$logs/run2.log"; then
   echo "FAIL second run (ansible-playbook exit code ${PIPESTATUS[0]})"
   fail=1
 fi
-# Arch Linux is a rolling release: packages published since the first run are
-# a real change of the system upgrade, not of the playbook
+# Packages published since the first run are a real change of the system
+# upgrade, not of the playbook: Arch Linux is a rolling release, Debian and
+# Ubuntu publish updates at any time
 changed_tasks() {
   awk '/^(TASK|RUNNING HANDLER) \[/ { task = $0 }
-    /^changed: / && task !~ /Upgrade the system \(Arch Linux\)/ { print task }' "$1" | uniq
+    /^changed: / && task !~ /Upgrade the system \(Arch Linux\)|perform a system upgrade \(Debian-based systems\)/ { print task }' "$1" | uniq
 }
 changed=$(changed_tasks "$logs/run2.log" | wc -l)
 if [[ $changed -ne 0 ]]; then
