@@ -468,11 +468,12 @@ check "the firewall is loaded at boot again" "on $server 'systemctl is-enabled w
 check "the site answers after the lockout test" "https | grep -q 'hello from the client'"
 
 echo "== firewall off"
-playbook -e enable_firewall=false --tags firewall >"$logs/off.log" 2>&1 || {
+playbook -e enable_firewall=false --tags rathole,firewall >"$logs/off.log" 2>&1 || {
   tail -30 "$logs/off.log"
   fail=1
 }
-check "turning the firewall off removes it" "! on $server 'nft list tables' | grep -q webguard"
+check "turning the firewall off removes it" "! on $server 'nft list tables' | grep -qx 'table inet webguard'"
+check "turning the firewall off keeps the GeoIP allowlist" "on $server 'nft list tables' | grep -qx 'table inet webguard_geoip'"
 check "the site still answers" "https | grep -q 'hello from the client'"
 
 echo "== GeoIP without the private bypass"
