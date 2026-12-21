@@ -1,0 +1,44 @@
+---
+# roles/firewall/tasks/geoip_remove.yml
+# enable_geoip: false removes the allowlist of an earlier run: the table, the
+# units, the update script, the rules and the country ranges.
+
+- name: Check for a GeoIP allowlist from an earlier run
+  ansible.builtin.stat:
+    path: /etc/systemd/system/webguard-geoip.service
+  register: firewall_geoip_unit
+
+- name: Remove the GeoIP allowlist
+  when: firewall_geoip_unit.stat.exists
+  block:
+    # A running timer would load the table again after its removal
+    - name: Stop the GeoIP update timer and the boot unit
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: false
+        state: stopped
+      loop:
+        - webguard-geoip-update.timer
+        - webguard-geoip.service
+
+    - name: Remove the GeoIP rules from the running system
+      ansible.builtin.command: nft delete table inet webguard_geoip
+      register: firewall_geoip_delete
+      changed_when: firewall_geoip_delete.rc == 0
+      failed_when: firewall_geoip_delete.rc != 0 and 'No such file or directory' not in firewall_geoip_delete.stderr
+
+    - name: Remove the GeoIP units, script, rules and ranges
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/webguard-geoip.service
+        - /etc/systemd/system/webguard-geoip-update.service
+        - /etc/systemd/system/webguard-geoip-update.timer
+        - "{{ firewall_geoip_update_script }}"
+        - "{{ firewall_geoip_rules_file }}"
+        - "{{ firewall_geoip_dir }}"
+
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true

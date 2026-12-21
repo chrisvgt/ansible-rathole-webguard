@@ -2,6 +2,9 @@
 # roles/firewall/tasks/ports.yml
 # Ports to open, derived from sshd, the Rathole server config and the defaults
 
+- name: Determine public tunnel service ports
+  ansible.builtin.include_tasks: service_ports.yml
+
 # firewall_ssh_ports and firewall_rathole_ports are kept apart from the
 # combined list: only the SSH ports get the connection rate limit (the
 # firewall template builds its meters from firewall_ssh_ports)
@@ -30,18 +33,3 @@
                       + (connection[3:4] if connection | length == 4 else []) -%}
       {{ ports or [22] }}
     firewall_rathole_found: "{{ [rathole_server_config.listen_addr | regex_replace('^.*:', '')] }}"
-    # Services bound to anything but loopback are meant to be reachable.
-    # Reverse services bind on the client, so they open nothing here.
-    firewall_service_ports: >-
-      {%- set ns = namespace(tcp=[], udp=[]) -%}
-      {%- for s in rathole_server_config.services | default([]) if s.bind_addr is defined -%}
-        {%- set host = s.bind_addr | regex_replace(':[^:]*$', '') -%}
-        {%- if not (host is match('^127\.') or host in ['[::1]', '::1', 'localhost']) -%}
-          {%- if (s.type | default('tcp')) == 'udp' -%}
-            {%- set ns.udp = ns.udp + [s.bind_addr | regex_replace('^.*:', '')] -%}
-          {%- else -%}
-            {%- set ns.tcp = ns.tcp + [s.bind_addr | regex_replace('^.*:', '')] -%}
-          {%- endif -%}
-        {%- endif -%}
-      {%- endfor -%}
-      {{ {'tcp': ns.tcp, 'udp': ns.udp} }}

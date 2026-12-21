@@ -1,24 +1,44 @@
 ---
 # tasks/validate_geoip.yml
-# enable_geoip with an empty allowlist would reject every request from the
-# internet (fail-closed), which is never what turning the feature on means.
-# Imported by tasks/preflight.yml, before anything is changed.
+# Checks of the GeoIP allowlist (firewall role) against the Caddy settings it
+# depends on. Imported by tasks/preflight.yml, before anything is changed.
 
+# An empty allowlist would drop every visitor from the internet (fail-closed),
+# which is never what turning the feature on means
 - name: Validate the GeoIP allowlist
   ansible.builtin.assert:
     that:
-      - caddy_geoip_allowed_countries is sequence
-      - caddy_geoip_allowed_countries is not string
-      - caddy_geoip_allowed_countries | length > 0
-      - caddy_geoip_allowed_countries | reject('string') | list | length == 0
-      - caddy_geoip_allowed_countries | reject('match', '^([A-Z]{2}|UNK)$') | list | length == 0
-      - caddy_geoip_allowed_ips is sequence
-      - caddy_geoip_allowed_ips is not string
-      - caddy_geoip_allowed_ips | reject('string') | list | length == 0
-      - caddy_geoip_blocked_status | int >= 400
-      - caddy_geoip_blocked_status | int < 600
+      - firewall_geoip_allowed_countries is sequence
+      - firewall_geoip_allowed_countries is not string
+      - firewall_geoip_allowed_countries | length > 0
+      - firewall_geoip_allowed_countries | reject('string') | list | length == 0
+      - firewall_geoip_allowed_countries | reject('match', '^[A-Z]{2}$') | list | length == 0
+      - firewall_geoip_allowed_ips is sequence
+      - firewall_geoip_allowed_ips is not string
+      - firewall_geoip_allowed_ips | reject('string') | list | length == 0
+      - firewall_geoip_allowed_ips | reject('match', '^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$') | list | length == 0
     fail_msg: >-
-      enable_geoip requires caddy_geoip_allowed_countries with ISO 3166-1 alpha-2 codes in
-      upper case (e.g. [DE, AT, CH], UNK for unknown countries) and a
-      caddy_geoip_blocked_status between 400 and 599.
+      enable_geoip requires firewall_geoip_allowed_countries with ISO 3166-1 alpha-2 codes in
+      upper case (e.g. [DE, AT, CH]); firewall_geoip_allowed_ips takes addresses or CIDRs
+      (e.g. [198.51.100.10, 2001:db8::/32]). The caddy_geoip_* variables of earlier versions
+      are now firewall_geoip_*.
+    quiet: true
+
+# HTTP-01 and TLS-ALPN-01 are validated from many countries and would be dropped
+- name: Validate that certificates do not need inbound validation
+  ansible.builtin.assert:
+    that: enable_cloudflare | default(false) | bool or caddy_local_certs | default(false) | bool
+    fail_msg: >-
+      enable_geoip requires enable_cloudflare: true (or caddy_local_certs: true). The
+      allowlist drops connections to 80/443 from other countries, including the ACME
+      validation servers; the Cloudflare DNS challenge does not need them.
+    quiet: true
+
+# Behind a CDN or proxy the firewall only sees the proxy's addresses
+- name: Validate that no proxy is in front of Caddy
+  ansible.builtin.assert:
+    that: caddy_trusted_proxies | default([]) | length == 0
+    fail_msg: >-
+      enable_geoip does not work with caddy_trusted_proxies: the firewall only sees the
+      addresses of the proxy, not those of the visitors. Restrict countries at the proxy instead.
     quiet: true

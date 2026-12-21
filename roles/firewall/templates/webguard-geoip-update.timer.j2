@@ -1,0 +1,16 @@
+# File Managed by Ansible
+# roles/firewall/templates/webguard-geoip-update.timer.j2
+
+[Unit]
+Description=Refresh the DB-IP country ranges of the GeoIP allowlist
+Documentation=https://db-ip.com
+
+[Timer]
+OnCalendar={{ firewall_geoip_update_on_calendar }}
+RandomizedDelaySec=15min
+AccuracySec=1h
+# Refresh after the host was off at the scheduled time
+Persistent=true
+
+[Install]
+WantedBy=timers.target

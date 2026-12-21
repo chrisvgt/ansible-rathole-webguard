@@ -1,0 +1,114 @@
+---
+# roles/firewall/tasks/geoip.yml
+# enable_geoip: nftables table with the address ranges of the allowed
+# countries, loaded at boot and refreshed by a timer. Works with and without
+# enable_firewall: it only drops, everything else passes on to other tables.
+
+- name: Ensure the Rathole server config is known
+  ansible.builtin.assert:
+    that: rathole_server_config is defined
+    fail_msg: "The GeoIP allowlist covers the ports from the Rathole server config; run it together with the rathole role."
+    quiet: true
+
+- name: Determine public tunnel service ports
+  ansible.builtin.include_tasks: service_ports.yml
+
+# The web ports and every public tunnel service; SSH and the Rathole port stay
+# reachable from everywhere
+- name: Determine ports covered by the GeoIP allowlist
+  ansible.builtin.set_fact:
+    firewall_geoip_ports:
+      tcp: "{{ (([80, 443] if firewall_web_ports | bool else []) + firewall_service_ports['tcp']) | unique | sort }}"
+      udp: "{{ (([443] if firewall_web_ports | bool else []) + firewall_service_ports['udp']) | unique | sort }}"
+
+- name: Install nftables
+  ansible.builtin.package:
+    name: nftables
+    state: present
+
+- name: Ensure GeoIP directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ firewall_geoip_rules_file | dirname }}"
+    - "{{ firewall_geoip_dir }}"
+
+- name: Write GeoIP rules
+  ansible.builtin.template:
+    src: webguard-geoip.nft.j2
+    dest: "{{ firewall_geoip_rules_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: nft -c -f %s
+  register: firewall_geoip_rules
+
+- name: Install GeoIP update script
+  ansible.builtin.template:
+    src: webguard-geoip-update.sh.j2
+    dest: "{{ firewall_geoip_update_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+  register: firewall_geoip_script
+
+- name: Install GeoIP units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: /etc/systemd/system/{{ item }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - webguard-geoip.service
+    - webguard-geoip-update.service
+    - webguard-geoip-update.timer
+  register: firewall_geoip_units
+
+- name: Enable GeoIP rules at boot
+  ansible.builtin.systemd_service:
+    name: webguard-geoip
+    enabled: true
+    daemon_reload: true
+
+- name: Check for the country ranges
+  ansible.builtin.stat:
+    path: "{{ firewall_geoip_dir }}/countries.nft"
+  register: firewall_geoip_ranges
+
+# Also when the table is gone from the running system, e.g. after a flush of
+# the whole ruleset
+- name: Check whether the GeoIP rules are loaded
+  ansible.builtin.command: nft list table inet webguard_geoip
+  register: firewall_geoip_loaded
+  changed_when: false
+  failed_when: false
+  check_mode: false # Read-only, safe to run in check mode
+
+# The script loads the rules together with the ranges. Only on the first run
+# or when the countries changed: the timer keeps the ranges current. A failed
+# download fails the run instead of leaving the allowlist without data.
+- name: Download the country ranges and load the GeoIP rules
+  ansible.builtin.systemd_service:
+    name: webguard-geoip-update.service
+    state: started
+  register: firewall_geoip_update
+  when: not firewall_geoip_ranges.stat.exists or firewall_geoip_script is changed
+
+- name: Load GeoIP rules
+  ansible.builtin.command: nft -f {{ firewall_geoip_rules_file }}
+  changed_when: true
+  when:
+    - firewall_geoip_update is skipped
+    - firewall_geoip_rules is changed or firewall_geoip_loaded.rc != 0
+
+# A running timer keeps its old schedule until it is restarted
+- name: Enable and start the GeoIP update timer
+  ansible.builtin.systemd_service:
+    name: webguard-geoip-update.timer
+    enabled: true
+    state: "{{ 'restarted' if firewall_geoip_units is changed else 'started' }}"
