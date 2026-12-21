@@ -43,6 +43,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Docker Hub limits anonymous pulls per address, which runners share
+      # (429 Too Many Requests). Google's mirror serves the official images;
+      # the daemon falls back to Docker Hub for anything it does not have.
+      - name: Pull Docker Hub images through a mirror
+        run: |
+          sudo mkdir -p /etc/docker
+          conf=$(sudo cat /etc/docker/daemon.json 2>/dev/null || true)
+          jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' <<<"${conf:-{\}}" | sudo tee /etc/docker/daemon.json >/dev/null
+          sudo systemctl restart docker
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
