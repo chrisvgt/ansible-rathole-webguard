@@ -1,0 +1,169 @@
+---
+# tests/test_firewall_geoip.yml
+# The GeoIP table covers the web ports and public tunnel services, keeps SSH
+# and Rathole open, and the update script turns the DB-IP CSV into nft ranges
+
+- name: Render the GeoIP rules
+  hosts: srv
+  gather_facts: false
+  vars:
+    test_dir: "{{ lookup('env', 'TMPDIR') | default('/tmp', true) }}/webguard-geoip-test"
+    rathole_server_config:
+      listen_addr: 0.0.0.0:7000
+      services:
+        - { name: web, bind_addr: "127.0.0.1:3000" }
+        - { name: game-tcp, bind_addr: "0.0.0.0:30000" }
+        - { name: game-udp, bind_addr: "0.0.0.0:30000", type: udp }
+        - { name: local6, bind_addr: "[::1]:9200" }
+  tasks:
+    - name: Load firewall role defaults and vars
+      ansible.builtin.include_vars: "{{ item }}"
+      loop: [../roles/firewall/defaults/main.yml, ../roles/firewall/vars/main.yml]
+
+    # include_vars takes precedence over play vars
+    - name: Set the allowlist and test paths
+      ansible.builtin.set_fact:
+        firewall_geoip_allowed_countries: [DE, AT]
+        firewall_geoip_allowed_ips: [198.51.100.10, 2001:db8::/32]
+        firewall_geoip_dir: "{{ test_dir }}/ranges"
+        firewall_geoip_rules_file: "{{ test_dir }}/webguard-geoip.nft"
+        firewall_geoip_download_url_base: "file://{{ test_dir }}/download"
+
+    - name: Determine public tunnel service ports
+      ansible.builtin.include_tasks: ../roles/firewall/tasks/service_ports.yml
+
+    - name: Determine covered ports like the role
+      ansible.builtin.set_fact:
+        firewall_geoip_ports:
+          tcp: "{{ ([80, 443] + firewall_service_ports['tcp']) | unique | sort }}"
+          udp: "{{ ([443] + firewall_service_ports['udp']) | unique | sort }}"
+
+    - name: Create test directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: ["{{ test_dir }}/ranges", "{{ test_dir }}/download"]
+
+    - name: Render rules and update script
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        mode: "0755"
+      loop:
+        - { src: ../roles/firewall/templates/webguard-geoip.nft.j2, dest: "{{ firewall_geoip_rules_file }}" }
+        - { src: ../roles/firewall/templates/webguard-geoip-update.sh.j2, dest: "{{ test_dir }}/update.sh" }
+
+    - name: Check rules
+      ansible.builtin.assert:
+        that:
+          - "'flush ruleset' not in rules"
+          - "'delete table inet webguard_geoip' in rules"
+          - "'type filter hook input priority filter - 1; policy accept;' in rules"
+          - "'tcp dport { 80, 443, 30000 } ip saddr != @allow4 counter drop' in rules"
+          - "'tcp dport { 80, 443, 30000 } ip6 saddr != @allow6 counter drop' in rules"
+          - "'udp dport { 443, 30000 } ip saddr != @allow4 counter drop' in rules"
+          # SSH, Rathole and loopback-bound services stay reachable from everywhere
+          - "' 22' not in rules and '7000' not in rules and '3000,' not in rules and '9200' not in rules"
+          - "'elements = { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 198.51.100.10 }' in rules"
+          - "'elements = { fc00::/7, 2001:db8::/32 }' in rules"
+          - rules.index('ct state established,related accept') < rules.index('counter drop')
+          - '''include "'' ~ test_dir ~ ''/ranges/*.nft"'' in rules'
+      vars:
+        rules: "{{ lookup('file', firewall_geoip_rules_file) }}"
+
+    - name: Check rules without the private bypass and without addresses
+      ansible.builtin.assert:
+        that:
+          - "'elements' not in rules"
+          - "'set allow4 {' in rules and 'set allow6 {' in rules"
+      vars:
+        rules: >-
+          {{ lookup('ansible.builtin.template', '../roles/firewall/templates/webguard-geoip.nft.j2',
+                    template_vars={'firewall_geoip_allow_private': false, 'firewall_geoip_allowed_ips': []}) }}
+
+    # A database of 100000 rows: ranges of DE and AT (IPv4 and IPv6, one
+    # single address), the rest elsewhere
+    - name: Create a test database for this and last month
+      ansible.builtin.shell: |
+        set -o pipefail
+        {
+          echo '1.178.10.0,1.178.10.255,DE'
+          echo '2.16.0.0,2.16.0.0,AT'
+          echo '2a00:1000::,2a00:1000:ffff:ffff:ffff:ffff:ffff:ffff,DE'
+          echo '1.0.0.0,1.0.0.255,AU'
+          awk 'BEGIN { for (i = 0; i < 100000; i++) printf "%d.%d.%d.0,%d.%d.%d.255,US\n", 100 + int(i / 65536), int(i / 256) % 256, i % 256, 100 + int(i / 65536), int(i / 256) % 256, i % 256 }'
+        } | gzip >dbip.csv.gz
+        cp dbip.csv.gz "dbip-country-lite-$(date +%Y-%m).csv.gz"
+        mv dbip.csv.gz "dbip-country-lite-$(date -d 'last month' +%Y-%m).csv.gz"
+      args:
+        chdir: "{{ test_dir }}/download"
+        executable: /bin/bash
+      changed_when: true
+
+    # The script loads the table with nft, which needs CAP_NET_ADMIN and the
+    # conntrack module: run it in a user namespace; fail in CI when it cannot
+    - name: Run the update script
+      ansible.builtin.shell: |
+        set -o pipefail
+        probe='table inet probe { chain input { type filter hook input priority filter; ct state established accept; }; }'
+        if ! echo "$probe" | unshare -rn nft -c -f - >/dev/null 2>&1; then
+          if [[ -n ${CI:-} ]]; then
+            echo "nft check failed: the kernel cannot load nf_tables/nft_ct" >&2
+            exit 1
+          fi
+          echo "skipped: the update script needs nf_tables/nft_ct in a user namespace"
+          exit 0
+        fi
+        unshare -rn bash -c '
+          set -e
+          bash {{ test_dir | quote }}/update.sh
+          nft list set inet webguard_geoip allow4
+          nft list set inet webguard_geoip allow6
+          echo "lookup DE"; nft get element inet webguard_geoip allow4 "{ 1.178.10.7 }"
+          echo "lookup private"; nft get element inet webguard_geoip allow4 "{ 10.1.2.3 }"
+          if nft get element inet webguard_geoip allow4 "{ 1.0.0.7 }" 2>/dev/null; then echo "AU is allowed"; exit 1; fi
+          if nft get element inet webguard_geoip allow4 "{ 203.0.113.7 }" 2>/dev/null; then echo "unknown is allowed"; exit 1; fi
+          # A country without ranges keeps the loaded ranges
+          sed -i "s/^countries=.*/countries=\"DE XX\"/" {{ test_dir | quote }}/update.sh
+          if bash {{ test_dir | quote }}/update.sh; then echo "missing country accepted"; exit 1; fi
+          nft get element inet webguard_geoip allow4 "{ 2.16.0.0 }"
+        '
+      args:
+        executable: /bin/bash
+      register: test_update
+      changed_when: false
+
+    - name: Report skipped update test
+      ansible.builtin.debug:
+        msg: "{{ test_update.stdout }}"
+      when: test_update.stdout is search('skipped')
+
+    - name: Check the loaded ranges
+      ansible.builtin.assert:
+        that:
+          - "'loaded the DB-IP country ranges' in test_update.stdout"
+          - "'1.178.10.0/24' in test_update.stdout"
+          - "'2.16.0.0' in test_update.stdout"
+          - "'2a00:1000::/32' in test_update.stdout"
+          - "'2001:db8::/32' in test_update.stdout"
+          - "'1.0.0.0' not in test_update.stdout"
+          - "'no ranges for country XX' in test_update.stderr"
+        fail_msg: "{{ test_update.stdout }} {{ test_update.stderr }}"
+      when: test_update.stdout is not search('skipped')
+
+    - name: Remove test files
+      ansible.builtin.file:
+        path: "{{ test_dir }}"
+        state: absent
+
+    # Own boot unit instead of nftables.service, whose config flushes all rules
+    - name: Check boot unit
+      ansible.builtin.assert:
+        that:
+          - "'ExecStart=/usr/sbin/nft -f /etc/nftables.d/webguard-geoip.nft' in unit"
+          - "'flush' not in unit"
+      vars:
+        unit: >-
+          {{ lookup('ansible.builtin.template', '../roles/firewall/templates/webguard-geoip.service.j2',
+                    template_vars={'firewall_geoip_rules_file': '/etc/nftables.d/webguard-geoip.nft'}) }}
