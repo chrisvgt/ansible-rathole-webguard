@@ -60,6 +60,9 @@
           {{ lookup('ansible.builtin.env', 'GITHUB_TOKEN')
              if lookup('ansible.builtin.env', 'GITHUB_ACTIONS') == 'true' else '' }}
       register: crowdsec_releases
+      until: crowdsec_releases is succeeded
+      retries: 5
+      delay: 2
       check_mode: false # Read-only, safe to run in check mode
       loop: "{{ crowdsec_archive_installs }}"
       loop_control:
@@ -73,6 +76,10 @@
         mode: "0600"
       vars:
         asset: "{{ item.json.assets | selectattr('name', 'equalto', item.item.asset) | first }}"
+      register: crowdsec_release_download
+      until: crowdsec_release_download is succeeded
+      retries: 5
+      delay: 2
       loop: "{{ crowdsec_releases.results }}"
       loop_control:
         label: "{{ item.item.asset }}"

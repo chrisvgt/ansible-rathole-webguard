@@ -43,6 +43,10 @@
         dest: "{{ go_lang_tmp_dir.path }}/{{ go_lang_archive_name }}"
         checksum: "sha256:{{ go_lang_download_url }}.sha256"
         mode: "0644"
+      register: go_lang_download
+      until: go_lang_download is succeeded
+      retries: 5
+      delay: 2
 
     - name: Remove the previous Go installation
       ansible.builtin.file:
