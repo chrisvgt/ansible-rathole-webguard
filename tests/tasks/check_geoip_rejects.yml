@@ -7,9 +7,10 @@
     - name: Run the GeoIP check
       ansible.builtin.include_tasks: ../tasks/validate_geoip.yml
       vars:
-        caddy_geoip_allowed_countries: "{{ case.countries | default(['DE', 'AT']) }}"
-        caddy_geoip_allowed_ips: "{{ case.ips | default([]) }}"
-        caddy_geoip_blocked_status: "{{ case.status | default(403) }}"
+        firewall_geoip_allowed_countries: "{{ case.countries | default(['DE', 'AT']) }}"
+        firewall_geoip_allowed_ips: "{{ case.ips | default([]) }}"
+        enable_cloudflare: "{{ case.cloudflare | default(true) }}"
+        caddy_trusted_proxies: "{{ case.proxies | default([]) }}"
 
     - name: Fail when the check accepts the case
       ansible.builtin.fail:

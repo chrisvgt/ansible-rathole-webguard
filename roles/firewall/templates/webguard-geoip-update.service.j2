@@ -1,0 +1,31 @@
+# File Managed by Ansible
+# roles/firewall/templates/webguard-geoip-update.service.j2
+
+[Unit]
+Description=Update the DB-IP country ranges of the GeoIP allowlist
+Documentation=https://db-ip.com
+Wants=network-online.target
+After=network-online.target webguard-geoip.service
+
+[Service]
+Type=oneshot
+ExecStart={{ firewall_geoip_update_script }}
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=webguard-geoip-update
+
+# The script only downloads over HTTPS, writes the ranges and loads its own
+# nftables table (netlink). Nothing else on the host is writable.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=CAP_NET_ADMIN
+ReadWritePaths={{ firewall_geoip_dir }}
+
+Nice=10

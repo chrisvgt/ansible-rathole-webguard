@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# File Managed by Ansible
+# roles/firewall/templates/webguard-geoip-update.sh.j2
+#
+# Downloads the current DB-IP Lite country database (CSV, published monthly),
+# writes the address ranges of the allowed countries as nftables elements and
+# loads them together with the GeoIP table in one transaction. A failed
+# download, a database without one of the countries or ranges nft rejects keep
+# the previous ranges.
+set -euo pipefail
+
+rules={{ firewall_geoip_rules_file | quote }}
+dir={{ firewall_geoip_dir | quote }}
+url_base={{ firewall_geoip_download_url_base | quote }}
+countries={{ firewall_geoip_allowed_countries | join(' ') | quote }}
+out="$dir/countries.nft"
+
+gz=$(mktemp "$dir/.dbip-country-lite.XXXXXX.csv.gz")
+new=$(mktemp "$dir/.countries.XXXXXX")
+old=$(mktemp "$dir/.countries-old.XXXXXX")
+cleanup() {
+  rm -f "$gz" "$new" "$old"
+}
+trap cleanup EXIT
+
+# The file for the current month appears during its first day; fall back to the
+# previous month so a run on the 1st does not fail.
+month=$(date +%Y-%m)
+if ! curl -fsS --max-time 300 --retry 2 -o "$gz" "$url_base/dbip-country-lite-$month.csv.gz"; then
+  # From the 1st of the month: "last month" alone skips back to the same month
+  # on the 29th to 31st
+  month=$(date -d "$(date +%Y-%m-01) -1 month" +%Y-%m)
+  curl -fsS --max-time 300 --retry 2 -o "$gz" "$url_base/dbip-country-lite-$month.csv.gz"
+fi
+
+# Lines are "first,last,country"; nftables takes the ranges as they are.
+# Every allowed country must have ranges: a missing one points to a broken
+# download or a code the database does not know.
+gzip -dc "$gz" | awk -F, -v countries="$countries" -v out="$new" '
+  BEGIN { k = split(countries, list, " "); for (i = 1; i <= k; i++) want[list[i]] = 1 }
+  { rows++ }
+  ($3 in want) {
+    seen[$3]++
+    range = ($1 == $2) ? $1 : $1 "-" $2
+    if (index($1, ":")) v6[++n6] = range; else v4[++n4] = range
+  }
+  function emit(set, n, ranges,    i) {
+    if (n == 0) return
+    printf "add element inet webguard_geoip %s {\n", set > out
+    for (i = 1; i <= n; i++) printf "  %s%s\n", ranges[i], (i < n ? "," : "") > out
+    print "}" > out
+  }
+  END {
+    if (rows < 100000) { printf "database has only %d rows\n", rows > "/dev/stderr"; exit 1 }
+    for (c in want) if (!seen[c]) { printf "no ranges for country %s\n", c > "/dev/stderr"; exit 1 }
+    emit("allow4", n4, v4)
+    emit("allow6", n6, v6)
+    printf "%d IPv4 and %d IPv6 ranges\n", n4, n6
+  }'
+
+chmod 0644 "$new"
+if [[ -e $out ]]; then
+  cp -p "$out" "$old"
+fi
+mv -f "$new" "$out"
+
+# The rules file replaces the whole table and includes the new ranges; nft
+# applies it as one transaction, so a rejected file changes nothing.
+if ! nft -f "$rules"; then
+  echo "nft rejected the new ranges, keeping the previous ones" >&2
+  if [[ -s $old ]]; then
+    mv -f "$old" "$out"
+  else
+    rm -f "$out"
+  fi
+  exit 1
+fi
+echo "loaded the DB-IP country ranges of $month for: $countries"

@@ -1,0 +1,7 @@
+---
+# roles/firewall/vars/main.yml
+
+# Private ranges allowed by firewall_geoip_allow_private: RFC 1918 and ULA
+# (loopback is always allowed by interface)
+firewall_geoip_private4: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+firewall_geoip_private6: [fc00::/7]

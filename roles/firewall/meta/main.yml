@@ -3,7 +3,7 @@
 
 galaxy_info:
   author: chrisvgt
-  description: nftables input filter for the server (SSH, web, Rathole and public tunnel ports)
+  description: nftables input filter and GeoIP country allowlist for the server
   license: MIT
   min_ansible_version: "2.14"
   platforms:
