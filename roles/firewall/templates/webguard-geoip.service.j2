@@ -1,0 +1,20 @@
+# File Managed by Ansible
+# roles/firewall/templates/webguard-geoip.service.j2
+# Loads the GeoIP table with the last downloaded country ranges at boot, before
+# the network comes up. Like webguard-firewall.service, it only touches its own
+# table.
+
+[Unit]
+Description=WebGuard GeoIP country allowlist
+DefaultDependencies=no
+Before=network-pre.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f {{ firewall_geoip_rules_file }}
+
+[Install]
+WantedBy=sysinit.target

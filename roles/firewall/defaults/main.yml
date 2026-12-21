@@ -20,3 +20,17 @@ firewall_conn_limit_burst: 120 # Packets (new connections) allowed above the rat
 # The Rathole port has no limit: the client opens one connection per visitor, so a
 # visitor flood would cut the tunnel. Token auth and CrowdSec cover that port.
 firewall_log_drops: true # Log dropped packets, at most 10 per minute
+
+# --- GeoIP country allowlist (enabled with 'enable_geoip', works without 'enable_firewall') ---
+# New packets to 80/443 and to tunnel services bound to a public address are dropped
+# unless the source is in one of the listed countries, a private range or listed below.
+# SSH, the Rathole port and ICMP stay reachable from everywhere.
+firewall_geoip_allowed_countries: [] # ISO 3166-1 alpha-2 codes, e.g. [DE, AT, CH]
+firewall_geoip_allowed_ips: [] # Extra addresses/CIDRs, e.g. [198.51.100.10, 2001:db8::/32]
+firewall_geoip_allow_private: true # RFC 1918 and ULA clients (LAN, VPN) bypass the country check
+firewall_geoip_rules_file: /etc/nftables.d/webguard-geoip.nft # Table and sets, loaded at boot by webguard-geoip.service
+firewall_geoip_dir: /var/lib/webguard-geoip # Country ranges generated from the database
+# DB-IP Lite Country as CSV (CC BY-SA 4.0, no account needed, updated monthly)
+firewall_geoip_download_url_base: "https://download.db-ip.com/free"
+firewall_geoip_update_script: /usr/local/sbin/webguard-geoip-update
+firewall_geoip_update_on_calendar: "Mon *-*-* 04:23:00" # Weekly check for the monthly database

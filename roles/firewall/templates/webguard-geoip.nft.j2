@@ -1,0 +1,49 @@
+#!/usr/sbin/nft -f
+# File Managed by Ansible
+# roles/firewall/templates/webguard-geoip.nft.j2
+# GeoIP country allowlist in its own table, replaced as a whole together with
+# the country ranges below. Runs before the webguard table (priority filter - 1):
+# a drop here is final, an accept still passes the other tables.
+
+table inet webguard_geoip
+delete table inet webguard_geoip
+
+{% set geoip_allowed4 = (firewall_geoip_private4 if firewall_geoip_allow_private | bool else [])
+                        + (firewall_geoip_allowed_ips | reject('search', ':') | list) %}
+{% set geoip_allowed6 = (firewall_geoip_private6 if firewall_geoip_allow_private | bool else [])
+                        + (firewall_geoip_allowed_ips | select('search', ':') | list) %}
+table inet webguard_geoip {
+  # Allowed sources; the ranges of the allowed countries are added from
+  # {{ firewall_geoip_dir }}/countries.nft
+  set allow4 {
+    type ipv4_addr
+    flags interval
+    auto-merge
+{% if geoip_allowed4 %}
+    elements = { {{ geoip_allowed4 | join(', ') }} }
+{% endif %}
+  }
+
+  set allow6 {
+    type ipv6_addr
+    flags interval
+    auto-merge
+{% if geoip_allowed6 %}
+    elements = { {{ geoip_allowed6 | join(', ') }} }
+{% endif %}
+  }
+
+  chain input {
+    type filter hook input priority filter - 1; policy accept;
+
+    ct state established,related accept
+    iifname "lo" accept
+{% for proto in ['tcp', 'udp'] if firewall_geoip_ports[proto] %}
+    {{ proto }} dport { {{ firewall_geoip_ports[proto] | join(', ') }} } ip saddr != @allow4 counter drop
+    {{ proto }} dport { {{ firewall_geoip_ports[proto] | join(', ') }} } ip6 saddr != @allow6 counter drop
+{% endfor %}
+  }
+}
+
+# No file yet: only the addresses above are allowed (fail-closed)
+include "{{ firewall_geoip_dir }}/*.nft"

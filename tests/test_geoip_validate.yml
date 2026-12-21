@@ -1,26 +1,34 @@
 ---
 # tests/test_geoip_validate.yml
-# enable_geoip without a usable allowlist fails before anything changes
+# enable_geoip without a usable allowlist, without the DNS challenge or behind
+# a proxy fails before anything changes
 
 - name: Check the GeoIP preflight
   hosts: srv
   gather_facts: false
   vars:
-    caddy_geoip_allowed_countries: [DE, AT]
-    caddy_geoip_allowed_ips: []
-    caddy_geoip_blocked_status: 403
+    enable_cloudflare: true
+    caddy_local_certs: false
+    caddy_trusted_proxies: []
+    firewall_geoip_allowed_countries: [DE, AT]
+    firewall_geoip_allowed_ips: []
   tasks:
     - name: Accept a valid allowlist
       ansible.builtin.include_tasks: ../tasks/validate_geoip.yml
 
-    - name: Accept unknown countries and listed addresses
+    - name: Accept listed addresses
       ansible.builtin.include_tasks: ../tasks/validate_geoip.yml
       vars:
-        caddy_geoip_allowed_countries: [DE, UNK]
-        caddy_geoip_allowed_ips: [198.51.100.10, 2001:db8::/32]
+        firewall_geoip_allowed_ips: [198.51.100.10, 2001:db8::/32]
+
+    - name: Accept certificates from Caddy's own CA without Cloudflare
+      ansible.builtin.include_tasks: ../tasks/validate_geoip.yml
+      vars:
+        enable_cloudflare: false
+        caddy_local_certs: true
 
     # The check must stop the run; the rejection is the expected result here
-    - name: Reject an unusable allowlist
+    - name: Reject an unusable setting
       ansible.builtin.include_tasks: tasks/check_geoip_rejects.yml
       loop:
         - name: a lower-case country code
@@ -29,10 +37,12 @@
           countries: []
         - name: a non-string country code
           countries: [DE, 42]
-        - name: a status below 400
-          status: 399
-        - name: a status above 599
-          status: 600
+        - name: an address that is not an IP or CIDR
+          ips: [example.com]
+        - name: certificates validated over HTTP
+          cloudflare: false
+        - name: a proxy in front of Caddy
+          proxies: [198.51.100.0/24]
       loop_control:
         loop_var: case
         label: "{{ case.name }}"

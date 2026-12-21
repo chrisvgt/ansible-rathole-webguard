@@ -1,0 +1,22 @@
+---
+# roles/firewall/tasks/service_ports.yml
+# Ports of tunnel services bound to a public address. Opened by the firewall
+# and covered by the GeoIP allowlist.
+
+# Services bound to anything but loopback are meant to be reachable.
+# Reverse services bind on the client, so they open nothing here.
+- name: Determine public tunnel service ports
+  ansible.builtin.set_fact:
+    firewall_service_ports: >-
+      {%- set ns = namespace(tcp=[], udp=[]) -%}
+      {%- for s in rathole_server_config.services | default([]) if s.bind_addr is defined -%}
+        {%- set host = s.bind_addr | regex_replace(':[^:]*$', '') -%}
+        {%- if not (host is match('^127\.') or host in ['[::1]', '::1', 'localhost']) -%}
+          {%- if (s.type | default('tcp')) == 'udp' -%}
+            {%- set ns.udp = ns.udp + [s.bind_addr | regex_replace('^.*:', '') | int] -%}
+          {%- else -%}
+            {%- set ns.tcp = ns.tcp + [s.bind_addr | regex_replace('^.*:', '') | int] -%}
+          {%- endif -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ {'tcp': ns.tcp | unique | sort, 'udp': ns.udp | unique | sort} }}
