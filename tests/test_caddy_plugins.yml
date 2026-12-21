@@ -34,3 +34,10 @@
       ansible.builtin.assert:
         that:
           - tasks_main | regex_findall("'github\.com/[^']*'") | reject('search', '@') | list == []
+
+    # Replacements pin a version: module=module@version
+    - name: Check build replacements are pinned
+      ansible.builtin.assert:
+        that:
+          - caddy_coraza_build_replacements | reject('match', '^[a-z0-9./-]+=[a-z0-9./-]+@v[0-9]+\.[0-9]+\.[0-9]+$') | list == []
+          - tasks_main is search('--replace \{\{ replacement \}\}')

@@ -37,7 +37,14 @@ caddy_plugin_crowdsec_version: "v0.15.1"
 # renovate: datasource=go depName=github.com/caddy-dns/cloudflare
 caddy_plugin_cloudflare_version: "v0.2.4"
 # renovate: datasource=go depName=github.com/corazawaf/coraza-caddy/v2
-caddy_plugin_coraza_version: "v2.7.0"
+caddy_plugin_coraza_version: "v2.7.1"
+# Go module replacements for the build (xcaddy --replace module=module@version),
+# applied while the plugin that needs them is built. coraza v3.8.2 calls an API
+# kaptinlin/jsonschema dropped after v0.4.6, but the CrowdSec bouncer pulls in
+# v0.7.7. Drop the pin once coraza no longer uses kaptinlin/jsonschema
+# (corazawaf/coraza#1886). Not tracked by Renovate on purpose.
+caddy_coraza_build_replacements:
+  - github.com/kaptinlin/jsonschema=github.com/kaptinlin/jsonschema@v0.4.6
 # caddy-ratelimit has a single old tag (v0.1.0); this is the pseudo-version of
 # the current main commit. Renovate's go datasource tracks it.
 # renovate: datasource=go depName=github.com/mholt/caddy-ratelimit
