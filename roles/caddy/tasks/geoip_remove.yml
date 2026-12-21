@@ -1,33 +1,29 @@
 ---
 # roles/caddy/tasks/geoip_remove.yml
-# enable_geoip: false removes the setup of an earlier run: the timer, the units,
-# the update script and the database. The Caddyfile no longer references them,
-# and a later run with enable_geoip: true downloads the database again.
+# Earlier versions filtered countries in Caddy with a MaxMind database; the
+# allowlist now lives in the firewall role (nftables). Removes the timer, the
+# units, the update script and the database of such a setup.
 
-- name: Check for the GeoIP update timer
+- name: Check for the Caddy GeoIP update timer
   ansible.builtin.stat:
     path: /etc/systemd/system/webguard-caddy-geoip-update.timer
   register: caddy_geoip_timer
 
 # A running timer would download the database again after its removal
-- name: Stop and disable the GeoIP update timer
-  ansible.builtin.systemd:
+- name: Stop and disable the Caddy GeoIP update timer
+  ansible.builtin.systemd_service:
     name: webguard-caddy-geoip-update.timer
     enabled: false
     state: stopped
   when: caddy_geoip_timer.stat.exists
 
-- name: Remove the GeoIP units and the update script
+- name: Remove the Caddy GeoIP units, update script and database
   ansible.builtin.file:
     path: "{{ item }}"
     state: absent
   loop:
     - /etc/systemd/system/webguard-caddy-geoip-update.service
     - /etc/systemd/system/webguard-caddy-geoip-update.timer
-    - "{{ caddy_geoip_update_script }}"
-  notify: Reload systemd (GeoIP)
-
-- name: Remove the GeoIP database directory
-  ansible.builtin.file:
-    path: "{{ caddy_geoip_db_dir }}"
-    state: absent
+    - /usr/local/sbin/webguard-caddy-geoip-update
+    - "{{ caddy_data_dir }}/geoip"
+  notify: Reload systemd after the Caddy GeoIP removal

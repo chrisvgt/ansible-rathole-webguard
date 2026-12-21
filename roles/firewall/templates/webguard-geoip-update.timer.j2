@@ -1,12 +1,12 @@
 # File Managed by Ansible
-# roles/caddy/templates/webguard-caddy-geoip-update.timer.j2
+# roles/firewall/templates/webguard-geoip-update.timer.j2
 
 [Unit]
-Description=Refresh the DB-IP country database for Caddy
+Description=Refresh the DB-IP country ranges of the GeoIP allowlist
 Documentation=https://db-ip.com
 
 [Timer]
-OnCalendar={{ caddy_geoip_update_on_calendar }}
+OnCalendar={{ firewall_geoip_update_on_calendar }}
 RandomizedDelaySec=15min
 AccuracySec=1h
 # Refresh after the host was off at the scheduled time

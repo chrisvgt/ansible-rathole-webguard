@@ -17,7 +17,7 @@ server_os=${SERVER_OS:-debian13}
 client_os=${CLIENT_OS:-debian13}
 # Arch Linux as published, with systemd but without Python, sudo and sshd
 # renovate: datasource=docker depName=archlinux versioning=regex:^base-(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$
-arch_image=archlinux:base-20261206.0.635019@sha256:7ce4d7b3fadf988721f261c0905557907eaa30f6edc3ada279b0515cdfe567bc
+arch_image=archlinux:base-20261213.0.638843@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
 net=webguard-it
 server=it-server
 client=it-client
@@ -147,6 +147,12 @@ check() {
   fi
 }
 
+# The Caddy GeoIP setup of earlier versions: removed by the first run
+on "$server" 'mkdir -p /var/lib/caddy/geoip && touch /var/lib/caddy/geoip/dbip-country-lite.mmdb &&
+  printf "[Service]\nType=oneshot\nExecStart=/bin/true\n" >/etc/systemd/system/webguard-caddy-geoip-update.service &&
+  printf "[Timer]\nOnCalendar=weekly\n[Install]\nWantedBy=timers.target\n" >/etc/systemd/system/webguard-caddy-geoip-update.timer &&
+  systemctl daemon-reload && systemctl enable --quiet --now webguard-caddy-geoip-update.timer'
+
 # Left behind by an interrupted earlier run: must not be installed
 on "$server" 'printf "#!/bin/sh\necho v0.0.1\n" >/tmp/xcaddy && chmod +x /tmp/xcaddy'
 
@@ -201,15 +207,17 @@ check "the app sees the client IP, the scheme and the host" \
   "grep -qx 'X-Forwarded-For: $client_ip' <<<\"\$headers\" && grep -qx 'X-Forwarded-Proto: https' <<<\"\$headers\" && grep -qx 'X-Forwarded-Host: web.test' <<<\"\$headers\""
 check "HSTS is sent" "https -I | grep -qi '^strict-transport-security: max-age=31536000'"
 check "no Server header" "! https -I | grep -qi '^server:'"
-# A TEST-NET address has no country in the database; the allowlist is fail-closed
-geoblocked() { on "$client" "curl -sk -o /dev/null -w '%{http_code}' --max-time 5 --resolve web.test:443:$server_ip -H 'X-Forwarded-For: 203.0.113.7' https://web.test/"; }
-check "an address outside the GeoIP allowlist is blocked" "geoblocked | grep -qx 403"
+check "the GeoIP table is loaded" "on $server 'nft list table inet webguard_geoip' | grep -q 'tcp dport { 80, 443 } ip saddr != @allow4'"
+check "the GeoIP allowlist covers the passed-through UDP port" "on $server 'nft list table inet webguard_geoip' | grep -q 'udp dport { 443, 51820 } ip saddr != @allow4'"
+check "the GeoIP allowlist leaves SSH and Rathole open" "! on $server 'nft list table inet webguard_geoip' | grep -qE 'dport \\{[^}]*\\b(22|2333)\\b'"
+check "the GeoIP ranges are downloaded" "on $server 'test -s /var/lib/webguard-geoip/countries.nft'"
+check "the GeoIP allowlist has the ranges of the country" "test \"\$(on $server 'nft list set inet webguard_geoip allow4' | wc -l)\" -gt 1000"
+check "an address outside the allowlist is not in the set" "! on $server 'nft get element inet webguard_geoip allow4 \"{ 203.0.113.7 }\"'"
+check "the GeoIP rules are loaded at boot" "on $server 'systemctl is-enabled webguard-geoip'"
+check "the GeoIP ranges are refreshed weekly" "on $server 'systemctl is-enabled webguard-geoip-update.timer'"
 check "a private address passes the GeoIP allowlist" "https | grep -q 'hello from the client'"
-check "the GeoIP database is installed" "on $server 'test -s /var/lib/caddy/geoip/dbip-country-lite.mmdb'"
-check "the GeoIP database is a MaxMind database" "on $server 'tail -c 1024 /var/lib/caddy/geoip/dbip-country-lite.mmdb | grep -qa MaxMind.com'"
-check "the GeoIP database is refreshed monthly" "on $server 'systemctl is-enabled webguard-caddy-geoip-update.timer'"
-check "the GeoIP update script is installed" "on $server 'test -x /usr/local/sbin/webguard-caddy-geoip-update'"
-check "the GeoIP matcher is compiled into Caddy" "on $server 'caddy list-modules | grep -qx http.matchers.maxmind_geolocation'"
+check "the Caddy GeoIP setup of earlier versions is removed" "on $server '! test -e /etc/systemd/system/webguard-caddy-geoip-update.timer && ! test -e /var/lib/caddy/geoip'"
+check "Caddy is built without the GeoIP matcher" "! on $server 'caddy list-modules' | grep -q maxmind"
 check "Caddy admin API only on its socket" "on $server 'test -S /run/caddy/admin.sock && ! curl -s --max-time 2 http://localhost:2019/config/'"
 check "Caddy sandbox exposure below 2" "on $server \"systemd-analyze security caddy.service | tail -1 | grep -qE 'level for caddy.service: [01]\\.'\""
 # Reverse service: the client listens, the server connects to its own Local API,
@@ -460,29 +468,40 @@ check "the firewall is loaded at boot again" "on $server 'systemctl is-enabled w
 check "the site answers after the lockout test" "https | grep -q 'hello from the client'"
 
 echo "== firewall off"
-playbook -e enable_firewall=false --tags firewall >"$logs/off.log" 2>&1 || {
+playbook -e enable_firewall=false --tags rathole,firewall >"$logs/off.log" 2>&1 || {
   tail -30 "$logs/off.log"
   fail=1
 }
-check "turning the firewall off removes it" "! on $server 'nft list tables' | grep -q webguard"
+check "turning the firewall off removes it" "! on $server 'nft list tables' | grep -qx 'table inet webguard'"
+check "turning the firewall off keeps the GeoIP allowlist" "on $server 'nft list tables' | grep -qx 'table inet webguard_geoip'"
 check "the site still answers" "https | grep -q 'hello from the client'"
 
+echo "== GeoIP without the private bypass"
+# The client is private; without the bypass it counts as a country outside the
+# allowlist. SSH and the tunnel keep working, the web ports are dropped.
+playbook --tags rathole,firewall -e firewall_geoip_allow_private=false >"$logs/geoip-strict.log" 2>&1 || {
+  tail -30 "$logs/geoip-strict.log"
+  fail=1
+}
+check "a client outside the allowlist is dropped on 443" "! https"
+check "the drop is counted" "on $server 'nft list table inet webguard_geoip' | grep -qE 'counter packets [1-9]'"
+check "the tunnel stays up for a client outside the allowlist" "on $client 'systemctl is-active rathole'"
+playbook --tags rathole,firewall \
+  -e "{\"firewall_geoip_allow_private\": false, \"firewall_geoip_allowed_ips\": [\"$client_ip\"]}" >"$logs/geoip-listed.log" 2>&1 || {
+  tail -30 "$logs/geoip-listed.log"
+  fail=1
+}
+check "a listed address passes the allowlist" "site_up"
+
 echo "== GeoIP off"
-playbook -e enable_geoip=false --tags caddy >"$logs/geoip-off.log" 2>&1 || {
+playbook -e enable_geoip=false --tags rathole,firewall >"$logs/geoip-off.log" 2>&1 || {
   tail -30 "$logs/geoip-off.log"
   fail=1
 }
-check "turning the GeoIP allowlist off removes the matcher" "! on $server 'grep -q maxmind_geolocation /etc/caddy/Caddyfile'"
-check "turning the GeoIP allowlist off removes the timer" "! on $server 'systemctl is-enabled webguard-caddy-geoip-update.timer'"
-check "turning the GeoIP allowlist off removes the unit and the script" "on $server '! test -e /etc/systemd/system/webguard-caddy-geoip-update.timer && ! test -e /usr/local/sbin/webguard-caddy-geoip-update'"
-check "turning the GeoIP allowlist off removes the database" "on $server '! test -e /var/lib/caddy/geoip'"
-check "turning the GeoIP allowlist off rebuilds Caddy without the matcher" "! on $server 'caddy list-modules' | grep -q maxmind"
-check "Caddy runs after the GeoIP removal" "on $server 'systemctl is-active caddy'"
-if ! site_up; then
-  echo "FAIL the site still answers without the GeoIP allowlist"
-  fail=1
-  diagnose
-fi
+check "turning the GeoIP allowlist off removes the table" "! on $server 'nft list tables' | grep -q webguard_geoip"
+check "turning the GeoIP allowlist off removes the units" "! on $server 'systemctl is-enabled webguard-geoip-update.timer' && on $server '! test -e /etc/systemd/system/webguard-geoip.service'"
+check "turning the GeoIP allowlist off removes the script, rules and ranges" "on $server '! test -e /usr/local/sbin/webguard-geoip-update && ! test -e /etc/nftables.d/webguard-geoip.nft && ! test -e /var/lib/webguard-geoip'"
+check "the site answers without the GeoIP allowlist" "site_up"
 
 echo "== CrowdSec Web UI image of an earlier version"
 # A tiny image under the same repository (no download) stands for the old version

@@ -99,13 +99,20 @@
          + (caddy_coraza_needed | bool | ternary(
               ['github.com/corazawaf/coraza-caddy/v2@' ~ caddy_plugin_coraza_version], []))
          + (enable_rate_limit | default(true) | bool | ternary(
-              ['github.com/mholt/caddy-ratelimit@' ~ caddy_plugin_ratelimit_version], []))
-         + (enable_geoip | default(false) | bool | ternary(
-              ['github.com/porech/caddy-maxmind-geolocation@' ~ caddy_plugin_maxmind_geolocation_version], [])) }}
+              ['github.com/mholt/caddy-ratelimit@' ~ caddy_plugin_ratelimit_version], [])) }}
 
+- name: Build final list of Go module replacements
+  ansible.builtin.set_fact:
+    caddy_build_replacements: >-
+      {{ caddy_coraza_needed | bool | ternary(caddy_coraza_build_replacements, []) }}
+
+# A changed replacement rebuilds Caddy like a changed plugin
 - name: Compute hash of effective Caddy plugins
   ansible.builtin.set_fact:
-    caddy_plugins_hash: "{{ caddy_plugins_effective | to_nice_json | hash('sha1') }}"
+    caddy_plugins_hash: >-
+      {{ (caddy_build_replacements | length > 0)
+         | ternary({'plugins': caddy_plugins_effective, 'replace': caddy_build_replacements}, caddy_plugins_effective)
+         | to_nice_json | hash('sha1') }}
 
 - name: Read previous Caddy plugins hash (if any)
   ansible.builtin.slurp:
@@ -135,6 +142,7 @@
           /usr/local/bin/xcaddy build v{{ caddy_version }}
           --output {{ caddy_install_path }}
           {% for plugin in caddy_plugins_effective %} --with {{ plugin }}{% endfor %}
+          {% for replacement in caddy_build_replacements %} --replace {{ replacement }}{% endfor %}
       environment:
         PATH: "{{ (go_lang_install_path | default('/usr/local')) ~ '/go/bin' }}:{{ ansible_facts['env'].PATH }}"
         # All plugins are pure Go: static binary, no C toolchain required
@@ -180,15 +188,10 @@
   no_log: true
   notify: Restart Caddy
 
-# The database must exist before the Caddyfile is validated below: the matcher
-# opens it during validation. Without enable_geoip an earlier setup is removed.
-- name: Configure the GeoIP country allowlist
-  ansible.builtin.include_tasks: geoip.yml
-  when: enable_geoip | default(false) | bool
-
-- name: Remove the GeoIP country allowlist of an earlier run
+# The GeoIP allowlist moved to the firewall role (nftables); remove the Caddy
+# database and its timer from earlier versions
+- name: Remove the Caddy GeoIP database of earlier versions
   ansible.builtin.include_tasks: geoip_remove.yml
-  when: not (enable_geoip | default(false) | bool)
 
 # Caddy runs before the crowdsec role, so the bouncer key is resolved here first
 - name: Resolve CrowdSec bouncer key

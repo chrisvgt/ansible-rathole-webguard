@@ -3,6 +3,15 @@
 # nftables input filter for the server. Uses its own table, so other rules
 # (e.g. the CrowdSec bouncer) are not touched.
 
+# Independent of enable_firewall, so it runs before the role may stop below
+- name: Configure the GeoIP country allowlist
+  ansible.builtin.include_tasks: geoip.yml
+  when: enable_geoip | default(false) | bool
+
+- name: Remove the GeoIP country allowlist of an earlier run
+  ansible.builtin.include_tasks: geoip_remove.yml
+  when: not (enable_geoip | default(false) | bool)
+
 - name: Remove the firewall when it is turned off
   ansible.builtin.include_tasks: disable.yml
   when: not enable_firewall | default(false) | bool
